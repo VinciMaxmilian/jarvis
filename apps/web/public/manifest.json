@@ -4,8 +4,8 @@
   "description": "Sistema Operacional Cognitivo Pessoal",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0a0f1a",
-  "theme_color": "#38bdf8",
+  "background_color": "#06090f",
+  "theme_color": "#06090f",
   "orientation": "any",
   "icons": [
     {

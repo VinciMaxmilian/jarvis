@@ -1,545 +1,92 @@
 @import "tailwindcss";
-@import "./styles/industry.css";
+@import "./styles/theme.css";
 
 /* ================================================================
-   JARVIS — ponte de tokens
+   Ponte de compatibilidade
 
-   O visual é o Industry (ver `styles/industry.css`). Este arquivo faz
-   a travessia: as páginas ainda pintam com estilo inline usando os
-   nomes do sistema neumórfico antigo (--neu-*, --ink*, --accent*,
-   --radius*) e os aliases em hsl() (--hud-*, --neon-*, --text-*).
+   O visual inteiro mora em `styles/theme.css`. Aqui ficam só os nomes
+   antigos (--neu-*, --ink*, triplas hsl --hud-/--neon-/--text-) para
+   qualquer trecho legado continuar pintando com os tokens novos.
 
-   Em vez de apagar esses nomes — o que quebraria toda página de uma
-   vez — eles continuam existindo com VALOR novo, derivado dos tokens
-   Industry. Sombra dupla vira `none`, superfície vira `transparent`,
-   raio vira 0. Assim a página não migrada já nasce blueprint, e a
-   migração (uma página por commit) só remove código morto.
-
-   Cuidado com --hud-, --neon- e --text-: são triplas hsl() cruas,
-   consumidas como `hsl(var(--hud-bg))`. O formato tem que continuar
-   sendo tripla — hex ali quebra a página inteira.
+   Cuidado: --hud-, --neon-, --text-*, --border* são triplas hsl() cruas,
+   consumidas como `hsl(var(--x))`. Hex ali quebra a página.
    ================================================================ */
-
 :root {
-  /* ---- Superfície: blueprint não tem superfície preenchida ---- */
-  --neu-bg:      var(--color-bg);
-  --neu-surface: transparent;
-  --neu-hi:      transparent;
-  --neu-lo:      transparent;
-  --neu-grad-a:  transparent;
-  --neu-grad-b:  transparent;
-
-  /* Fio de luz neumórfico vira hairline do DS. */
-  --neu-edge:    var(--color-divider);
-  --neu-edge-lo: var(--color-divider);
-
-  /* ---- Sombras: mortas. Volume no Industry é linha, não sombra ---- */
-  --neu-d-xs: 0px; --neu-b-xs: 0px;
-  --neu-d-sm: 0px; --neu-b-sm: 0px;
-  --neu-d-md: 0px; --neu-b-md: 0px;
-  --neu-d-lg: 0px; --neu-b-lg: 0px;
-
-  --neu-xs: none;
-  --neu-sm: none;
-  --neu-md: none;
-  --neu-lg: none;
+  --neu-bg:      var(--bg);
+  --neu-surface: var(--surface);
+  --neu-edge:    var(--border);
+  --neu-edge-lo: var(--border);
+  --neu-sm: var(--shadow-sm);
+  --neu-md: var(--shadow-md);
   --neu-in-sm: none;
-  --neu-in-md: none;
-  /* Existe porque uma página usa `var(--neu-inset)` (o nome da classe)
-     como se fosse token. Sem isto vira box-shadow inválido. */
-  --neu-inset: none;
+  --neu-inset: var(--surface-2);
 
-  /* ---- Acento ---- */
-  --accent:      var(--color-accent);
-  --accent-soft: var(--color-accent-400);
-  --accent-ink:  var(--color-accent-ink);
-  --accent-glow: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  --accent-soft: var(--accent-hover);
+  --accent-ink:  var(--accent-fg);
+  --accent-glow: var(--accent-subtle);
 
-  /* ---- Texto ---- */
-  --ink:   var(--color-text);
-  --ink-2: color-mix(in srgb, var(--color-text) 70%, transparent);
-  --ink-3: color-mix(in srgb, var(--color-text) 50%, transparent);
+  --ink:   var(--text);
+  --ink-2: var(--text-2);
+  --ink-3: var(--text-3);
 
-  /* ---- Raio: zero. Regra dura do DS ---- */
-  --radius:    0;
-  --radius-sm: 0;
-  --radius-lg: 0;
+  --radius:    var(--radius-md);
 
-  /* ---- Aliases hsl() legados — Industry claro ----
-     Convertidos dos hex do DS: acento #5980a6 = 210 30% 50%,
-     texto #1d1f20 = 200 5% 12%, fundo #f2f2f3 = 240 4% 95%. */
-  --hud-bg:       240 4% 95%;
-  --hud-surface:  240 2% 92%;
-  --hud-panel:    240 2% 92%;
-  --hud-elevated: 240 18% 97%;
+  --hud-bg:       0 0% 98%;
+  --hud-surface:  0 0% 100%;
+  --hud-panel:    0 0% 100%;
+  --hud-elevated: 240 5% 96%;
 
-  /* O Industry é monocromático + aço: não existe ciano nem roxo. Os
-     três "neon" frios viram passos da rampa do acento — só variam em
-     luz e saturação, e é assim que o DS diferencia mesmo. */
-  --neon-cyan:   210 30% 50%;
-  --neon-blue:   210 25% 56%;
-  --neon-purple: 210 22% 49%;
+  --neon-cyan:   237 73% 63%;
+  --neon-blue:   212 72% 50%;
+  --neon-purple: 262 52% 58%;
+  --neon-amber:  36 90% 40%;
+  --neon-red:    0 72% 51%;
+  --neon-green:  142 72% 37%;
 
-  /* Estes três carregam significado (pendente/erro/ok), então não dá
-     para colapsar na rampa. Ficam com saturação baixa para conviver
-     com o aço em vez de gritar em cima dele. */
-  --neon-amber: 35 78% 42%;
-  --neon-red:   352 62% 47%;
-  --neon-green: 152 46% 34%;
+  --text-primary:   240 6% 10%;
+  --text-secondary: 240 5% 34%;
+  --text-muted:     240 4% 56%;
 
-  --text-primary:   200 5% 12%;
-  --text-secondary: 240 2% 37%;
-  --text-muted:     240 1% 60%;
-
-  --border-dim:  240 4% 84%;
-  --border:      240 4% 84%;
-  --border-glow: 210 30% 50%;
-
-  --primary:     210 30% 50%;
-  --primary-fg:  240 4% 95%;
-  --destructive: 352 62% 47%;
-  --success:     152 46% 34%;
-  --warning:     35 78% 42%;
+  --border-dim:  240 6% 91%;
 }
 
-/* Tema `command`. A classe `.dark` continua no seletor porque o
-   ThemeContext ainda a aplica e código legado pode depender dela. */
 [data-theme="command"],
 .dark {
-  --hud-bg:       210 38% 10%;   /* #101a24 */
-  --hud-surface:  210 35% 18%;   /* accent-900 #1d2d3d */
-  --hud-panel:    210 35% 18%;
-  --hud-elevated: 210 36% 27%;   /* accent-800 #2c455d */
+  --hud-bg:       240 8% 5%;
+  --hud-surface:  240 7% 8%;
+  --hud-panel:    240 7% 8%;
+  --hud-elevated: 240 7% 13%;
 
-  /* No escuro o acento puro perde contraste — sobe para o passo claro
-     da rampa (accent-400/300), como manda a A.3 do PLANOS. */
-  --neon-cyan:   210 59% 74%;
-  --neon-blue:   210 43% 73%;
-  --neon-purple: 210 67% 85%;
+  --neon-cyan:   236 87% 74%;
+  --neon-blue:   212 85% 68%;
+  --neon-purple: 262 70% 75%;
+  --neon-amber:  38 90% 61%;
+  --neon-red:    0 91% 71%;
+  --neon-green:  142 69% 58%;
 
-  --neon-amber: 35 72% 62%;
-  --neon-red:   352 68% 66%;
-  --neon-green: 152 44% 55%;
+  --text-primary:   240 9% 94%;
+  --text-secondary: 240 6% 68%;
+  --text-muted:     240 5% 47%;
 
-  --text-primary:   240 4% 95%;
-  --text-secondary: 240 4% 84%;
-  --text-muted:     240 1% 60%;
-
-  --border-dim:  210 10% 31%;
-  --border:      210 10% 31%;
-  --border-glow: 210 59% 74%;
-
-  --primary:    210 59% 74%;
-  --primary-fg: 210 38% 10%;
+  --border-dim:  240 7% 15%;
 }
 
-/* ---- Reset ---- */
-*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
-
-html {
-  font-family: var(--font-body);
-  -webkit-font-smoothing: antialiased;
-  font-size: 14px;
-  /* A cor chapada mora no html; o body por cima carrega só a grade do
-     tema escuro. Separado assim, o shorthand de background do body não
-     zera a cor de fundo da página. */
-  background: var(--color-bg);
-}
-
-body {
-  background: var(--page-backdrop);
-  color: var(--color-text);
-  min-height: 100dvh;
-  overflow: hidden;
-}
-
-h1, h2, h3, h4, h5, h6 {
-  font-family: var(--font-heading);
-  font-weight: var(--font-heading-weight);
-  line-height: 1.15;
-}
-
-/* ---- Scrollbar: canaleta hairline, sem relevo ---- */
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--color-text) 22%, transparent);
-  border: 3px solid transparent;
-  background-clip: padding-box;
-}
-::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--color-accent) 60%, transparent); background-clip: padding-box; }
-
-/* ================================================================
-   Primitivas legadas, repintadas em blueprint
-
-   Mesmos nomes de classe de antes — as páginas ainda os usam. O que
-   mudou foi o desenho: quadrado, hairline, fundo transparente.
-   ================================================================ */
-
-.neu-raised,
-.hud-panel,
-.neu-flat,
-.neu-inset {
-  background: transparent;
-  border: 1px solid var(--color-divider);
-  border-radius: 0;
-  box-shadow: none;
-  position: relative;
-}
-
-.neu-raised-sm,
-.neu-raised-lg { box-shadow: none; border-radius: 0; }
-
-/* Cavado virou campo com borda: no blueprint "afundado" não existe. */
-.neu-inset { background: transparent; }
-
-/* ---- Botão ---- */
+/* Classes antigas → componentes novos. */
 .neu-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
-  border-radius: 0;
-  border: 1px solid var(--color-divider);
-  background: transparent;
-  box-shadow: none;
-  color: var(--color-text);
-  font-family: var(--font-heading);
-  font-size: 12px;
-  font-weight: var(--font-heading-weight);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
+  height: 32px; padding: 0 var(--space-3);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--surface); color: var(--text);
+  font-size: var(--text-sm); font-weight: 500;
+  box-shadow: var(--shadow-xs);
+  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
 }
-.neu-btn:hover:not(:disabled) {
-  border-color: var(--color-accent);
-  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
-}
-.neu-btn:active:not(:disabled) {
-  border-color: var(--color-accent-pressed);
-  background: color-mix(in srgb, var(--color-accent-pressed) 22%, transparent);
-  transform: none;
-}
-.neu-btn:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
+.neu-btn:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-strong); }
+.neu-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
-.neu-btn-primary {
-  background: var(--color-accent);
-  color: var(--color-accent-ink);
-  border-color: var(--color-accent);
-  box-shadow: none;
+.neu-raised, .neu-flat, .hud-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
 }
-.neu-btn-primary:hover:not(:disabled) {
-  color: var(--color-accent-ink);
-  background: var(--color-accent-600);
-  border-color: var(--color-accent-600);
-  box-shadow: none;
-}
-.neu-btn-primary:active:not(:disabled) {
-  color: var(--color-accent-ink);
-  background: var(--color-accent-pressed);
-  border-color: var(--color-accent-pressed);
-  box-shadow: none;
-}
-
-/* ---- Chip / toggle ---- */
-.neu-chip {
-  padding: var(--space-1) var(--space-3);
-  border-radius: 0;
-  border: 1px solid var(--color-divider);
-  background: transparent;
-  box-shadow: none;
-  color: color-mix(in srgb, var(--color-text) 65%, transparent);
-  font-family: var(--font-heading);
-  font-weight: var(--font-heading-weight);
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-  min-height: 24px;
-}
-.neu-chip:hover { color: var(--color-text); border-color: var(--color-accent); box-shadow: none; }
-.neu-chip.is-on {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  color: var(--color-accent-ink);
-  box-shadow: none;
-}
-
-/* ---- Campo ---- */
-.neu-input {
-  padding: var(--space-2) var(--space-3);
-  border-radius: 0;
-  border: 1px solid var(--color-divider);
-  background: transparent;
-  box-shadow: none;
-  color: var(--color-text);
-  font-family: var(--font-body);
-  font-size: 13px;
-  outline: none;
-  transition: border-color 0.15s ease;
-}
-.neu-input::placeholder { color: color-mix(in srgb, var(--color-text) 45%, transparent); }
-.neu-input:focus { border-color: var(--color-accent); box-shadow: none; }
-.neu-input:disabled { opacity: 0.45; }
-
-/* ---- Ícone: quadrado. Círculo é do soft UI, não do blueprint ---- */
-.neu-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  border: 1px solid var(--color-divider);
-}
-
-/* ---- Navegação ----
-   Item ativo não afunda mais: ganha barra de acento à esquerda. É a
-   leitura de "estou aqui" que sobra quando não há sombra. */
-.nav-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-4);
-  border-radius: 0;
-  cursor: pointer;
-  color: color-mix(in srgb, var(--color-text) 70%, transparent);
-  background: transparent;
-  border: 1px solid transparent;
-  border-left: 2px solid transparent;
-  font-family: var(--font-heading);
-  font-size: 13px;
-  font-weight: var(--font-heading-weight);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  text-align: left;
-  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
-}
-.nav-item:hover {
-  color: var(--color-text);
-  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
-  box-shadow: none;
-  border-color: transparent;
-  border-left-color: var(--color-divider);
-}
-.nav-item.active {
-  color: var(--color-accent);
-  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
-  box-shadow: none;
-  border-color: transparent;
-  border-left-color: var(--color-accent);
-}
-.nav-item.active .nav-icon { filter: none; }
-
-/* ---- Selo de status ---- */
-.status-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border-radius: 0;
-  border: 1px solid var(--color-divider);
-  font-family: var(--font-heading);
-  font-size: 10px;
-  font-weight: var(--font-heading-weight);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  background: transparent;
-  box-shadow: none;
-}
-.status-active  { color: hsl(var(--neon-green)); }
-.status-pending { color: hsl(var(--neon-amber)); }
-.status-done    { color: var(--color-accent); }
-.status-failed  { color: hsl(var(--neon-red)); }
-
-/* ---- Compat ---- */
-.glow-cyan { box-shadow: none; border-color: var(--color-accent); }
-.glow-text { text-shadow: none; color: var(--color-accent); }
-
-.mono { font-family: var(--font-mono); font-size: 12px; }
-
-/* ================================================================
-   Animações
-   ================================================================ */
-@keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-@keyframes slideIn { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
-@keyframes pulse-ring {
-  0%   { box-shadow: 0 0 0 0 var(--accent-glow); }
-  70%  { box-shadow: 0 0 0 6px transparent; }
-  100% { box-shadow: 0 0 0 0 transparent; }
-}
-@keyframes pulse-dot {
-  0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); }
-  40% { opacity: 1; transform: scale(1); }
-}
-
-.animate-fade-in { animation: fadeIn 0.3s ease-out; }
-.animate-slide-in { animation: slideIn 0.3s ease-out; }
-.animate-pulse-ring { animation: pulse-ring 2s infinite; }
-
-.typing-dot {
-  display: inline-block;
-  width: 5px; height: 5px;
-  background: var(--color-accent);
-  animation: pulse-dot 1.4s infinite ease-in-out;
-}
-.typing-dot:nth-child(2) { animation-delay: 0.2s; }
-.typing-dot:nth-child(3) { animation-delay: 0.4s; }
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
-}
-
-/* ================================================================
-   Neural Map
-   ================================================================ */
-.neural-hud-controls {
-  position: absolute;
-  top: 18px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: center;
-  padding: var(--space-2) var(--space-3);
-  border-radius: 0;
-  width: max-content;
-  max-width: calc(100vw - 32px);
-  z-index: 10;
-  /* Único lugar com fundo chapado: flutua sobre o canvas do grafo e
-     precisa se separar do desenho. */
-  background: var(--color-bg);
-}
-.neural-search { width: 150px; padding: var(--space-1) var(--space-3); font-size: 11px; border-radius: 0; }
-
-.file-explorer-container {
-  position: absolute;
-  left: 18px; top: 18px; bottom: 18px;
-  width: 280px;
-  z-index: 5;
-  background: var(--color-bg);
-}
-
-.node-detail-panel {
-  position: absolute;
-  right: 18px; top: 50%;
-  transform: translateY(-50%);
-  width: 320px;
-  padding: var(--space-6);
-  display: flex;
-  flex-direction: column;
-  z-index: 10;
-  background: var(--color-bg);
-}
-.neu-title {
-  font-family: var(--font-heading);
-  font-size: 14px;
-  font-weight: var(--font-heading-weight);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--color-text);
-  margin-bottom: var(--space-4);
-  padding-right: 24px;
-  word-break: break-word;
-}
-.neu-close {
-  position: absolute; top: 10px; right: 10px;
-  width: 24px; height: 24px;
-  display: flex; align-items: center; justify-content: center;
-  border-radius: 0;
-  border: 1px solid var(--color-divider);
-  background: transparent;
-  box-shadow: none;
-  color: color-mix(in srgb, var(--color-text) 60%, transparent);
-  font-size: 11px;
-  cursor: pointer;
-}
-.neu-close:hover { border-color: var(--color-accent); color: var(--color-accent); }
-.neu-close:active { box-shadow: none; }
-
-.neu-tag {
-  font-family: var(--font-heading);
-  font-weight: var(--font-heading-weight);
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  padding: var(--space-1) var(--space-2);
-  border-radius: 0;
-  border: 1px solid var(--color-divider);
-  background: transparent;
-  box-shadow: none;
-  color: color-mix(in srgb, var(--color-text) 70%, transparent);
-}
-.neu-tag.is-gold { color: hsl(var(--neon-amber)); border-color: hsl(var(--neon-amber) / 0.5); }
-
-.neu-kv { font-size: 11px; display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-3); }
-.neu-kv > div { display: flex; gap: var(--space-3); }
-.neu-kv dt { color: color-mix(in srgb, var(--color-text) 55%, transparent); width: 62px; flex-shrink: 0; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.06em; }
-.neu-kv dd { color: var(--color-text); flex: 1; word-break: break-all; }
-
-.mobile-only-btn { display: none; }
-
-@media (max-width: 768px) {
-  .mobile-only-btn { display: block; }
-  .neural-hud-controls { top: 10px; gap: var(--space-1); padding: var(--space-1) var(--space-2); }
-  .neural-search { width: 110px; }
-  .file-explorer-container {
-    left: 0; right: 0; bottom: 0; top: auto;
-    width: 100%; height: 60vh;
-    transform: translateY(100%);
-    transition: transform 0.3s ease;
-  }
-  .file-explorer-container.open { transform: translateY(0); }
-  .node-detail-panel { right: 12px; left: 12px; top: auto; bottom: 12px; transform: none; width: auto; }
-}
-
-/* ---- Nav mobile / desktop ---- */
-@media (max-width: 768px) {
-  .desktop-sidebar { display: none !important; }
-  .mobile-nav { display: flex !important; }
-}
-@media (min-width: 769px) {
-  .mobile-nav { display: none !important; }
-}
-
-/* ================================================================
-   Markdown
-   ================================================================ */
-/* color: inherit — a bolha do usuário tem fundo de acento e define a tinta */
-.markdown-body { font-size: 13px; line-height: 1.65; color: inherit; }
-.markdown-body p { margin-bottom: 12px; }
-.markdown-body p:last-child { margin-bottom: 0; }
-.markdown-body strong { font-weight: 600; color: inherit; }
-.markdown-body ul { list-style: disc; margin-left: 20px; margin-bottom: 12px; }
-.markdown-body ol { list-style: decimal; margin-left: 20px; margin-bottom: 12px; }
-.markdown-body li { margin-bottom: 4px; }
-.markdown-body code {
-  font-family: var(--font-mono);
-  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
-  border: 1px solid var(--color-divider);
-  box-shadow: none;
-  padding: 1px 5px;
-  border-radius: 0;
-  font-size: 12px;
-  color: var(--color-accent);
-}
-.markdown-body pre {
-  background: transparent;
-  border: 1px solid var(--color-divider);
-  padding: var(--space-4);
-  border-radius: 0;
-  box-shadow: none;
-  overflow-x: auto;
-  margin-bottom: 12px;
-}
-.markdown-body pre code { background: transparent; border: 0; box-shadow: none; padding: 0; color: var(--color-text); }
-.markdown-body a { color: var(--color-accent); text-decoration: underline; text-underline-offset: 2px; }

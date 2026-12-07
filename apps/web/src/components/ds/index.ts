@@ -3,7 +3,7 @@
  *
  * O CSS extra e importado aqui, e nao em cada componente: importar de qualquer
  * primitivo ja garante o estilo, e ha um unico ponto de entrada para a ordem
- * das folhas. Os tokens em si (styles/industry.css) NAO sao importados daqui —
+ * das folhas. Os tokens em si (styles/theme.css) NAO sao importados daqui —
  * eles pertencem a camada de fundacao (D0) e sao carregados pelo app.
  */
 import './ds.css';

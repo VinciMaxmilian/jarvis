@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { NeuralMap } from '../components/NeuralMap/NeuralMap'
 import { MemoryLevels } from '../components/MemoryLevels'
 import { getApiBase } from '../config'
+import { RefreshCw, PanelRightClose, PanelRightOpen } from 'lucide-react'
+import { PageHeader } from '../components/ui'
 
 /* De quanto em quanto tempo perguntar se a memória mudou. 4s é rápido o
  * bastante para o grafo acompanhar uma conversa (um `knowledge_save` aparece
@@ -90,65 +92,29 @@ export default function MemoryPage() {
   }
 
   return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'column',
-      height: '100%',
-    }}>
-      {/* Header */}
-      <div style={{
-        padding: '12px 20px',
-        borderBottom: '1px solid hsl(var(--border-dim))',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <span className="mono glow-text" style={{
-            color: 'hsl(var(--neon-cyan))',
-            fontSize: 12,
-            letterSpacing: '0.1em',
-          }}>MEMORY MAP</span>
-
-          <button
-            onClick={handleUpdate}
-            disabled={updating}
-            style={{
-              background: 'transparent',
-              border: '1px solid hsl(var(--border-dim))',
-              color: updating ? 'hsl(var(--text-muted))' : 'hsl(var(--neon-cyan))',
-              padding: '4px 12px',
-              fontSize: '10px',
-              cursor: updating ? 'wait' : 'pointer',
-              borderRadius: '4px',
-              fontFamily: 'monospace',
-            }}
-          >
-            {updating ? 'ATUALIZANDO EM BACKGROUND...' : 'ATUALIZAR GRAFO'}
-          </button>
-
-          <button
-            onClick={() => setNiveisAbertos(v => !v)}
-            style={{
-              background: 'transparent',
-              border: '1px solid hsl(var(--border-dim))',
-              color: 'hsl(var(--neon-cyan))',
-              padding: '4px 12px',
-              fontSize: '10px',
-              cursor: 'pointer',
-              borderRadius: '4px',
-              fontFamily: 'monospace',
-            }}
-          >
-            {niveisAbertos ? 'OCULTAR NÍVEIS' : 'MOSTRAR 5 NÍVEIS'}
-          </button>
-        </div>
-
-        <span className="mono" style={{
-          color: 'hsl(var(--text-muted))',
-          fontSize: 10,
-        }}>SHORT · WORKING · LONG · KNOWLEDGE · EXPERIENCE</span>
-      </div>
+    <div className="page">
+      <PageHeader
+        title="Memória"
+        subtitle="Grafo de conhecimento · atualiza sozinho a cada 4s"
+        actions={
+          <>
+            <button className="btn btn-sm" onClick={handleUpdate} disabled={updating}
+              title="Reindexa o grafo (backend graphify)">
+              {updating ? <span className="spinner" /> : <RefreshCw />}
+              <span>{updating ? 'Atualizando…' : 'Atualizar grafo'}</span>
+            </button>
+            <button
+              className={`btn btn-sm ${niveisAbertos ? '' : 'btn-ghost'}`}
+              onClick={() => setNiveisAbertos(v => !v)}
+              aria-pressed={niveisAbertos}
+              title={niveisAbertos ? 'Ocultar painel dos níveis' : 'Mostrar os 5 níveis de memória'}
+            >
+              {niveisAbertos ? <PanelRightClose /> : <PanelRightOpen />}
+              <span>Níveis</span>
+            </button>
+          </>
+        }
+      />
 
       {/* Grafo à esquerda, os cinco níveis à direita.
        *
@@ -161,7 +127,7 @@ export default function MemoryPage() {
           <NeuralMap url={`${apiBase}/api/memory/graph.json?v=${versao}`} />
         </div>
         {niveisAbertos && (
-          <div style={{ width: 360, flexShrink: 0, minHeight: 0 }}>
+          <div className="animate-slide-in" style={{ width: 340, flexShrink: 0, minHeight: 0 }}>
             <MemoryLevels />
           </div>
         )}

@@ -14,11 +14,9 @@ const RulesPage = lazy(() => import('./pages/RulesPage'))
 
 function PageFallback() {
   return (
-    <div style={{
-      height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center',
-      color: 'var(--ink-3)', fontSize: 12, letterSpacing: '0.1em',
-    }} className="mono">
-      CARREGANDO…
+    <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, color: 'var(--text-3)', fontSize: 12.5 }}>
+      <span className="spinner" />
+      Carregando…
     </div>
   )
 }

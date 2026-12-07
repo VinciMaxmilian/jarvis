@@ -2,7 +2,10 @@ import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
 import { getApiBase } from '../config'
 import Markdown from '../components/Markdown'
 import { useImageStore } from '../stores/useImageStore'
-import { Paperclip, X } from 'lucide-react'
+import { Paperclip, X, ArrowUp, SquarePen, Sparkles, WifiOff, AlertTriangle, FileText, Image as ImageIcon } from 'lucide-react'
+import { NeuralMark } from '../components/NeuralMark'
+import { toolColorClass } from '../components/toolColor'
+import { PageHeader, EmptyState, Badge } from '../components/ui'
 
 interface ChatMessage {
   id: string
@@ -224,10 +227,10 @@ function useChat(initialConversationId?: string) {
           // que o Senhor me enviou..." — foi assim que apareceu na tela.
           //
           // `<span class="tool-chip">` em vez de texto puro para o rótulo poder
-          // ser estilizado como etiqueta (ver industry.css). O `rehype-raw` do
+          // ser estilizado como etiqueta (ver styles/theme.css). O `rehype-raw` do
           // MarkdownRenderer já permite HTML inline, então não precisa de
           // componente novo.
-          const rotulo = `<span class="tool-chip">⚡ ${chunk.tool_call.name}</span>`;
+          const rotulo = `<span class="tool-chip ${toolColorClass(chunk.tool_call.name)}"><span class="tool-dot"></span>${chunk.tool_call.name}</span>`;
           const sep = streamBufferRef.current.trim() ? '\n\n' : '';
           streamBufferRef.current += `${sep}${rotulo}\n\n`;
           const currentText = streamBufferRef.current;
@@ -354,161 +357,89 @@ export default function ChatPage({ conversationId, onNewChat }: { conversationId
     return () => window.removeEventListener('jarvis:save_image', handleSaveImage);
   }, [send])
 
+
+  const hora = (d: Date) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+
   return (
-    <div style={{
-      position: 'relative',
-      display: 'flex',
-      flexDirection: 'column',
-      height: '100%',
-    }}>
-      {/* Background Neural Map */}
+    <div className="page" style={{ position: 'relative' }}>
+      {/* Mapa neural de fundo: decoração que acende o código em execução. */}
       {showBackdrop && (
-        <div style={{
-          position: 'absolute',
-          inset: 0,
-          zIndex: 0,
-          pointerEvents: 'none'
-        }}>
+        <div className={`chat-backdrop${isStreaming ? ' is-thinking' : ''}`} aria-hidden>
           <Suspense fallback={null}>
-            <NeuralMap backgroundMode={true} activeNodes={activeNodes} />
+            <NeuralMap backgroundMode={true} activeNodes={activeNodes} thinking={isStreaming} />
           </Suspense>
         </div>
       )}
 
-      {/* Foreground Content */}
-      <div style={{
-        position: 'relative',
-        zIndex: 1,
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        background: 'transparent'
-      }}>
-        {/* Header */}
-        <div style={{
-          padding: '14px 20px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          background: 'var(--neu-surface)',
-          boxShadow: '0 6px 14px -12px var(--neu-lo)',
-        }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <span className="mono" style={{
-            color: 'var(--ink-2)',
-            fontSize: 11,
-            fontWeight: 600,
-            letterSpacing: '0.12em',
-          }}>COMMS CHANNEL</span>
-          {onNewChat && (
-            <button
-              onClick={onNewChat}
-              title="Nova Conversa"
-              style={{
-                background: 'transparent',
-                border: 'none',
-                cursor: 'pointer',
-                color: 'var(--ink-3)',
-                fontSize: 14,
-                padding: '4px 8px',
-                borderRadius: '6px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-              onMouseEnter={e => e.currentTarget.style.background = 'var(--neu-inset)'}
-              onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-            >
-              ➕
-            </button>
-          )}
-        </div>
-        <div className="status-badge" style={{
-          color: isConnected ? 'hsl(var(--neon-green))' : 'hsl(var(--neon-red))',
-        }}>
-          <div className={isConnected ? 'animate-pulse-ring' : ''} style={{
-            width: 6, height: 6, borderRadius: '50%',
-            background: 'currentColor',
-          }} />
-          <span className="mono">{isConnected ? 'LINKED' : 'OFFLINE'}</span>
-        </div>
-      </div>
-
-      {/* Messages */}
-      <div style={{
-        flex: 1,
-        overflowY: 'auto',
-        padding: '16px 20px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 12,
-      }}>
-        {messages.length === 0 && (
-          <div style={{
-            flex: 1, display: 'flex', flexDirection: 'column',
-            alignItems: 'center', justifyContent: 'center', gap: 12, opacity: 0.5,
-          }}>
-            <div style={{ fontSize: 40 }}>⚡</div>
-            <p className="mono" style={{
-              color: 'hsl(var(--text-muted))', textAlign: 'center',
-              maxWidth: 300, lineHeight: 1.8, fontSize: 12,
-            }}>
-              JARVIS ONLINE. AWAITING DIRECTIVE.
-            </p>
-          </div>
-        )}
-
-        {messages.map(msg => (
-          <div
-            key={msg.id}
-            className="animate-fade-in"
-            style={{
-              display: 'flex',
-              justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start',
-            }}
-          >
-            <div
-              className={msg.role === 'user' ? '' : 'neu-raised'}
-              style={{
-                maxWidth: '80%',
-                padding: '12px 16px',
-                borderRadius: msg.role === 'user'
-                  ? 'var(--radius) var(--radius) 6px var(--radius)'
-                  : 'var(--radius) var(--radius) var(--radius) 6px',
-                background: msg.role === 'user'
-                  ? 'linear-gradient(145deg, var(--accent-soft), var(--accent))'
-                  : undefined,
-                boxShadow: msg.role === 'user'
-                  ? 'var(--neu-sm), 0 8px 18px -8px var(--accent-glow)'
-                  : undefined,
-                border: msg.role === 'user' ? '1px solid transparent' : undefined,
-                color: msg.role === 'user'
-                  ? 'var(--accent-ink)'
-                  : msg.role === 'system'
-                    ? 'hsl(var(--neon-red))'
-                    : 'var(--ink)',
-                fontSize: 13,
-                lineHeight: 1.7,
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-              }}
-            >
-              <Markdown>{msg.content}</Markdown>
-              {msg.isStreaming && !msg.content && (
-                <div style={{ display: 'flex', gap: 4, padding: '4px 0' }}>
-                  <span className="typing-dot" />
-                  <span className="typing-dot" />
-                  <span className="typing-dot" />
-                </div>
+      <div style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', height: '100%' }}>
+        <PageHeader
+          title="Conversa"
+          subtitle={isStreaming ? 'Jarvis está respondendo…' : 'Canal direto com o Jarvis'}
+          actions={
+            <>
+              <Badge tone={isConnected ? 'success' : 'danger'} dot live={isConnected}
+                title={isConnected ? 'WebSocket conectado' : 'Sem conexão — tentando de novo a cada 3s'}>
+                {isConnected ? 'Conectado' : 'Offline'}
+              </Badge>
+              {onNewChat && (
+                <button className="btn btn-sm" onClick={onNewChat} title="Nova conversa">
+                  <SquarePen />
+                  <span>Nova</span>
+                </button>
               )}
-            </div>
-          </div>
-        ))}
-        <div ref={messagesEndRef} />
-      </div>
+            </>
+          }
+        />
 
-      {/* Input */}
-      <ChatInput isConnected={isConnected} isStreaming={isStreaming} onSend={send} />
+        <div className="chat-scroll">
+          <div className="chat-thread">
+            {!isConnected && (
+              <div className="alert alert-warning animate-fade-in" role="status">
+                <WifiOff />
+                <span>Sem conexão com a API. Tentando reconectar automaticamente…</span>
+              </div>
+            )}
+
+            {messages.length === 0 && (
+              <EmptyState
+                icon={<Sparkles />}
+                title="Como posso ajudar?"
+                text="Peça uma pesquisa, salve algo na memória ou envie uma imagem para análise. Anexe arquivos pelo clipe."
+              />
+            )}
+
+            {messages.map(msg => (
+              <div key={msg.id} className={`msg msg-${msg.role}`}>
+                {msg.role === 'assistant' && <NeuralMark className="msg-avatar" live={!!msg.isStreaming} />}
+                <div className="msg-body">
+                  {msg.role === 'system' ? (
+                    <div className="alert alert-danger">
+                      <AlertTriangle />
+                      <span>{msg.content.replace(/^⚠\s*/, '')}</span>
+                    </div>
+                  ) : (
+                    <div className="msg-bubble">
+                      <Markdown>{msg.content}</Markdown>
+                      {msg.isStreaming && !msg.content && (
+                        <div style={{ display: 'flex', gap: 4, padding: '8px 0' }} aria-label="Digitando">
+                          <span className="typing-dot" />
+                          <span className="typing-dot" />
+                          <span className="typing-dot" />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {!msg.isStreaming && msg.role !== 'system' && (
+                    <span className="msg-meta">{msg.role === 'user' ? 'Você' : 'Jarvis'} · {hora(msg.timestamp)}</span>
+                  )}
+                </div>
+              </div>
+            ))}
+            <div ref={messagesEndRef} />
+          </div>
+        </div>
+
+        <ChatInput isConnected={isConnected} isStreaming={isStreaming} onSend={send} />
       </div>
     </div>
   )
@@ -525,6 +456,15 @@ function ChatInput({ isConnected, isStreaming, onSend }: { isConnected: boolean,
   const [input, setInput] = useState('')
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const textRef = useRef<HTMLTextAreaElement>(null)
+
+  // Altura acompanha o texto (até o max-height do CSS).
+  useEffect(() => {
+    const el = textRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [input])
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files) return;
@@ -534,7 +474,7 @@ function ChatInput({ isConnected, isStreaming, onSend }: { isConnected: boolean,
          alert(`Arquivo ${file.name} muito grande (max 5MB)`);
          continue;
       }
-      
+
       const content = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = (ev) => resolve(ev.target?.result as string);
@@ -545,7 +485,7 @@ function ChatInput({ isConnected, isStreaming, onSend }: { isConnected: boolean,
           reader.readAsText(file);
         }
       });
-      
+
       newAttachments.push({
         file,
         name: file.name,
@@ -561,72 +501,81 @@ function ChatInput({ isConnected, isStreaming, onSend }: { isConnected: boolean,
     setAttachments(prev => prev.filter((_, i) => i !== index));
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    if ((!input.trim() && attachments.length === 0) || isStreaming) return
-    
+  const handleSubmit = (e?: React.FormEvent) => {
+    e?.preventDefault()
+    if ((!input.trim() && attachments.length === 0) || isStreaming || !isConnected) return
+
     const images = attachments.filter(a => a.type.startsWith('image/')).map(a => a.content);
     const files = attachments.filter(a => !a.type.startsWith('image/')).map(a => ({ name: a.name, content: a.content }));
-    
+
     onSend(input.trim(), images, files)
     setInput('')
     setAttachments([])
   }
 
+  const disabled = !isConnected || isStreaming
+  const canSend = !disabled && (input.trim().length > 0 || attachments.length > 0)
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column' }}>
-      {attachments.length > 0 && (
-        <div style={{ display: 'flex', gap: 8, padding: '8px 20px', background: 'var(--neu-bg)', flexWrap: 'wrap' }}>
-          {attachments.map((att, i) => (
-            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--neu-surface)', padding: '4px 10px', borderRadius: 4, fontSize: '0.8rem', border: '1px solid var(--color-accent-300)' }}>
-               <span>{att.name}</span>
-               <X size={14} style={{ cursor: 'pointer' }} onClick={() => removeAttachment(i)} />
-            </div>
-          ))}
-        </div>
-      )}
-      <form
-        onSubmit={handleSubmit}
-        style={{
-          padding: '14px 20px',
-          background: 'var(--neu-surface)',
-          boxShadow: '0 -6px 14px -12px var(--neu-lo)',
-          display: 'flex',
-          gap: 10,
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--color-text)' }}
-          disabled={!isConnected || isStreaming}
-        >
-          <Paperclip size={20} />
-        </button>
-        <input 
-          type="file" 
-          multiple 
-          ref={fileInputRef} 
-          style={{ display: 'none' }} 
-          onChange={handleFileChange}
-          accept="image/*,text/*,.csv,.json,.md"
-        />
-        <input
-          className="neu-input"
-          type="text"
+    <div className="composer-wrap">
+      <form className="composer" onSubmit={handleSubmit}>
+        {attachments.length > 0 && (
+          <div className="composer-attachments">
+            {attachments.map((att, i) => (
+              <span key={i} className="attachment" title={att.name}>
+                {att.type.startsWith('image/') ? <ImageIcon size={13} /> : <FileText size={13} />}
+                <span>{att.name}</span>
+                <button type="button" onClick={() => removeAttachment(i)} aria-label={`Remover ${att.name}`}>
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <textarea
+          ref={textRef}
+          className="composer-input"
+          rows={1}
           value={input}
           onChange={e => setInput(e.target.value)}
-          placeholder={isConnected ? 'Enter directive...' : 'Reconnecting...'}
-          disabled={!isConnected || isStreaming}
-          style={{ flex: 1 }}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              handleSubmit()
+            }
+          }}
+          placeholder={isConnected ? 'Envie uma mensagem para o Jarvis…' : 'Reconectando…'}
+          disabled={disabled}
+          aria-label="Mensagem"
         />
-        <button
-          className="neu-btn neu-btn-primary"
-          type="submit"
-          disabled={!isConnected || isStreaming}
-        >
-          Send
-        </button>
+        <div className="composer-bar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon btn-sm"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={disabled}
+              title="Anexar arquivo (imagem, texto, CSV, JSON, MD — até 5 MB)"
+              aria-label="Anexar arquivo"
+            >
+              <Paperclip />
+            </button>
+            <span className="composer-hint">
+              <span className="kbd">Enter</span> enviar · <span className="kbd">Shift</span>+<span className="kbd">Enter</span> nova linha
+            </span>
+          </div>
+          <input
+            type="file"
+            multiple
+            ref={fileInputRef}
+            style={{ display: 'none' }}
+            onChange={handleFileChange}
+            accept="image/*,text/*,.csv,.json,.md"
+          />
+          <button className="btn btn-primary btn-icon btn-sm" type="submit" disabled={!canSend} aria-label="Enviar" title="Enviar">
+            {isStreaming ? <span className="spinner" /> : <ArrowUp />}
+          </button>
+        </div>
       </form>
     </div>
   )

@@ -48,35 +48,35 @@ export default function ImageAnalysisModal() {
           }}
           exit={{ opacity: 0, y: 50, scale: 0.9 }}
           transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-          className="fixed z-50 flex flex-col bg-slate-900/90 backdrop-blur-md border border-slate-700 rounded-xl shadow-2xl overflow-hidden"
+          className="fixed z-50 flex flex-col bg-[var(--surface)] backdrop-blur-md border border-[var(--border)] rounded-xl shadow-2xl overflow-hidden"
           style={{ 
             boxShadow: '0 20px 40px -10px rgba(0,0,0,0.5)'
           }}
         >
           {/* Header */}
-          <div className="flex items-center justify-between p-2 bg-slate-800/80 border-b border-slate-700/50">
-            <div className="flex items-center gap-2 text-slate-300 px-2 text-sm font-medium">
-              <ImageIcon size={16} className="text-blue-400" />
+          <div className="flex items-center justify-between p-2 bg-[var(--surface-2)] border-b border-[var(--border)]">
+            <div className="flex items-center gap-2 text-[var(--text)] px-2 text-sm font-medium">
+              <ImageIcon size={16} className="text-[var(--accent)]" />
               <span>Análise Visual</span>
             </div>
             <div className="flex items-center gap-1">
               <button
                 onClick={() => setShowFilters(!showFilters)}
-                className={`p-1.5 rounded-md hover:bg-slate-700 transition-colors ${showFilters ? 'bg-slate-700 text-blue-400' : 'text-slate-400'}`}
+                className={`p-1.5 rounded-md hover:bg-[var(--surface-hover)] transition-colors ${showFilters ? 'bg-[var(--surface-active)] text-[var(--accent)]' : 'text-[var(--text-3)]'}`}
                 title="Ajustes de Imagem"
               >
                 <SlidersHorizontal size={16} />
               </button>
               <button
                 onClick={toggleExpand}
-                className="p-1.5 rounded-md text-slate-400 hover:bg-slate-700 hover:text-slate-200 transition-colors"
+                className="p-1.5 rounded-md text-[var(--text-3)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] transition-colors"
                 title={isExpanded ? "Minimizar" : "Expandir"}
               >
                 {isExpanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
               </button>
               <button
                 onClick={closeModal}
-                className="p-1.5 rounded-md text-slate-400 hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                className="p-1.5 rounded-md text-[var(--text-3)] hover:bg-[var(--danger-subtle)] hover:text-[var(--danger)] transition-colors"
               >
                 <X size={16} />
               </button>
@@ -111,12 +111,12 @@ export default function ImageAnalysisModal() {
                   initial={{ width: 0, opacity: 0 }}
                   animate={{ width: 220, opacity: 1 }}
                   exit={{ width: 0, opacity: 0 }}
-                  className="bg-slate-800/90 border-l border-slate-700 flex flex-col p-4 gap-4 overflow-hidden"
+                  className="bg-[var(--surface)] border-l border-[var(--border)] flex flex-col p-4 gap-4 overflow-hidden"
                 >
-                  <div className="text-sm font-medium text-slate-200 mb-2 whitespace-nowrap">Filtros de Imagem</div>
+                  <div className="text-sm font-medium text-[var(--text)] mb-2 whitespace-nowrap">Filtros de Imagem</div>
                   
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-xs text-slate-400 flex justify-between">
+                    <label className="text-xs text-[var(--text-3)] flex justify-between">
                       <span>Brilho</span>
                       <span>{filters.brightness}%</span>
                     </label>
@@ -126,12 +126,12 @@ export default function ImageAnalysisModal() {
                       max="200"
                       value={filters.brightness}
                       onChange={(e) => setFilter('brightness', Number(e.target.value))}
-                      className="w-full accent-blue-500"
+                      className="w-full accent-[var(--accent)]"
                     />
                   </div>
 
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-xs text-slate-400 flex justify-between">
+                    <label className="text-xs text-[var(--text-3)] flex justify-between">
                       <span>Contraste</span>
                       <span>{filters.contrast}%</span>
                     </label>
@@ -141,12 +141,12 @@ export default function ImageAnalysisModal() {
                       max="200"
                       value={filters.contrast}
                       onChange={(e) => setFilter('contrast', Number(e.target.value))}
-                      className="w-full accent-blue-500"
+                      className="w-full accent-[var(--accent)]"
                     />
                   </div>
 
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-xs text-slate-400 flex justify-between">
+                    <label className="text-xs text-[var(--text-3)] flex justify-between">
                       <span>Saturação</span>
                       <span>{filters.saturation}%</span>
                     </label>
@@ -156,14 +156,14 @@ export default function ImageAnalysisModal() {
                       max="200"
                       value={filters.saturation}
                       onChange={(e) => setFilter('saturation', Number(e.target.value))}
-                      className="w-full accent-blue-500"
+                      className="w-full accent-[var(--accent)]"
                     />
                   </div>
 
                   <div className="mt-auto pt-4">
                     <button
                       onClick={handleSave}
-                      className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 text-white text-sm py-2 px-3 rounded-lg transition-colors shadow-lg shadow-blue-500/20 whitespace-nowrap"
+                      className="w-full flex items-center justify-center gap-2 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-sm py-2 px-3 rounded-lg transition-colors shadow-sm whitespace-nowrap"
                     >
                       <Save size={16} />
                       Salvar Imagem

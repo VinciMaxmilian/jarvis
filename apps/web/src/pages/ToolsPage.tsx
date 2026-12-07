@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
 import { getApiBase } from '../config'
+import { Wrench } from 'lucide-react'
+import { PageHeader, Badge } from '../components/ui'
 
 interface ToolInfo {
   name: string
@@ -30,99 +32,38 @@ export default function ToolsPage() {
   ]
 
   return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'column',
-      height: '100%',
-    }}>
-      {/* Header */}
-      <div style={{
-        padding: '12px 20px',
-        borderBottom: '1px solid hsl(var(--border-dim))',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-      }}>
-        <span className="mono glow-text" style={{
-          color: 'hsl(var(--neon-cyan))',
-          fontSize: 12,
-          letterSpacing: '0.1em',
-        }}>TOOL REGISTRY</span>
-        <span className="status-badge status-active">{displayTools.length} active</span>
-      </div>
+    <div className="page">
+      <PageHeader
+        title="Ferramentas"
+        subtitle="O que o agente pode executar"
+        actions={<Badge tone="accent" dot>{displayTools.length} {displayTools.length === 1 ? 'ativa' : 'ativas'}</Badge>}
+      />
 
-      {/* Tool grid */}
-      <div style={{
-        flex: 1,
-        overflowY: 'auto',
-        padding: 20,
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
-        gap: 16,
-        alignContent: 'start',
-      }}>
-        {displayTools.map(tool => (
-          <div key={tool.name} className="hud-panel glow-cyan" style={{
-            padding: 16,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}>
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}>
-              <span className="mono" style={{
-                color: 'hsl(var(--neon-cyan))',
-                fontSize: 13,
-                fontWeight: 600,
-              }}>
-                {tool.name}
-              </span>
-              <span className="status-badge status-active">active</span>
-            </div>
-
-            <p style={{
-              color: 'hsl(var(--text-secondary))',
-              fontSize: 12,
-              lineHeight: 1.6,
-            }}>
-              {tool.description}
-            </p>
-
-            <div style={{
-              display: 'flex',
-              gap: 8,
-              marginTop: 'auto',
-            }}>
-              {tool.idempotent && (
-                <span className="mono" style={{
-                  fontSize: 10,
-                  padding: '2px 6px',
-                  borderRadius: 4,
-                  background: 'hsl(var(--neon-green) / 0.1)',
-                  color: 'hsl(var(--neon-green))',
-                  border: '1px solid hsl(var(--neon-green) / 0.2)',
-                }}>
-                  IDEMPOTENT
+      <div className="page-body">
+        <div style={{
+          maxWidth: 1080, margin: '0 auto',
+          display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12,
+        }}>
+          {displayTools.map((tool, i) => (
+            <article key={tool.name} className="card card-pad animate-fade-in"
+              style={{ display: 'flex', flexDirection: 'column', gap: 10, animationDelay: `${Math.min(i, 12) * 25}ms` }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="empty-icon" style={{ width: 30, height: 30, margin: 0, borderRadius: 8, boxShadow: 'none' }}>
+                  <Wrench size={14} />
                 </span>
-              )}
-              {tool.requires_approval && (
-                <span className="mono" style={{
-                  fontSize: 10,
-                  padding: '2px 6px',
-                  borderRadius: 4,
-                  background: 'hsl(var(--neon-amber) / 0.1)',
-                  color: 'hsl(var(--neon-amber))',
-                  border: '1px solid hsl(var(--neon-amber) / 0.2)',
-                }}>
-                  APPROVAL REQ
+                <span className="mono" style={{ fontSize: 13, fontWeight: 500, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {tool.name}
                 </span>
-              )}
-            </div>
-          </div>
-        ))}
+              </div>
+              <p style={{ color: 'var(--text-2)', fontSize: 12.5, lineHeight: 1.6 }}>{tool.description}</p>
+              <div style={{ display: 'flex', gap: 6, marginTop: 'auto', flexWrap: 'wrap' }}>
+                {tool.idempotent && <Badge tone="success">Idempotente</Badge>}
+                {tool.requires_approval && <Badge tone="warning">Requer aprovação</Badge>}
+                {!tool.idempotent && !tool.requires_approval && <Badge>Efeito colateral</Badge>}
+              </div>
+            </article>
+          ))}
+        </div>
       </div>
     </div>
   )

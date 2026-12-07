@@ -13,6 +13,7 @@ export interface GraphNode {
   ci: number;   // índice na paleta — evita re-hash de cor por frame
   act: boolean; // "arquivo ativo": recalculado só quando activeFiles muda
   vis: boolean; // passou pelo culling deste frame
+  ph?: number;  // fase do "piscar" no modo pensando (lazy)
   lobe: { p: string, x: number, y: number, z: number, n: string };
 }
 
@@ -390,6 +391,12 @@ export class NeuralEngine {
     }
     this.resize();
   }
+
+  /* "Pensando": só no modo fundo. Nós piscam em cor e o brilho sobe enquanto o
+   * agente responde. think é suavizado (0..1) para entrar/sair sem tranco. */
+  private thinking = false;
+  private think = 0;
+  public setThinking(v: boolean) { this.thinking = v; }
 
   public onHover?: (n: GraphNode | null, x: number, y: number) => void;
   public onClick?: (n: GraphNode | null) => void;
@@ -801,7 +808,7 @@ export class NeuralEngine {
 
   private targetFps(): number {
     if (this.drag) return 60;
-    if (this._backgroundMode) return 20;   // decorativo, atrás do chat
+    if (this._backgroundMode) return this.think > 0.01 ? 30 : 20;   // decorativo, atrás do chat
     return this.reduceMotion ? 15 : 40;
   }
 
@@ -817,6 +824,7 @@ export class NeuralEngine {
 
   private draw(dt: number) {
     this.t += dt;
+    this.think += ((this.thinking && !this.reduceMotion ? 1 : 0) - this.think) * Math.min(1, dt * 2.5);
     if (this.spin && !this.drag && !this.reduceMotion) this.yaw += 0.1 * dt;
     this.panX += (this.tgX - this.panX) * 0.08;
     this.panY += (this.tgY - this.panY) * 0.08;
@@ -925,7 +933,7 @@ export class NeuralEngine {
 
       if (bg) {
         if (activeLink) { al = 0.8; lineWidth = 2.5; }
-        else { al = 0.04; lineWidth = 0.75; }
+        else { al = 0.04 + 0.05 * this.think; lineWidth = 0.75; }
       } else {
         const inF = fset ? (fset.has(a.id) && fset.has(b.id)) : true;
         const dim = (fset && !inF) || (this.matched && !(this.matched.has(a.id) || this.matched.has(b.id)));
@@ -981,9 +989,21 @@ export class NeuralEngine {
       let r = n.r * n.sc * (n.god ? 1.22 : 1) * (n === this.sel ? 1.35 : 1);
       let a: number;
 
+      let lit = false;
       if (bg) {
         a = active ? 1.0 : 0.06;
         if (active) r *= 1.8;
+        else if (this.think > 0.01) {
+          // Cada nó tem fase própria: flashes curtos e esparsos (sin^14), mais
+          // uma onda lenta que varre o grafo a partir do centro.
+          const ph = n.ph ??= Math.random() * 1000;
+          const tw = Math.pow(Math.max(0, Math.sin(this.t * 2.0 + ph)), 14);
+          const onda = 0.5 + 0.5 * Math.sin(this.t * 1.6 - Math.hypot(n.x, n.y, n.z) * 0.012);
+          const k = this.think;
+          a = 0.06 + k * (0.03 + 0.06 * onda + 0.5 * tw);
+          r *= 1 + k * tw * 0.35;
+          lit = tw * k > 0.3;
+        }
       } else {
         const inF = fset ? fset.has(n.id) : true;
         const dim = (fset && !inF) || (this.matched && !this.matched.has(n.id));
@@ -992,7 +1012,7 @@ export class NeuralEngine {
       }
       if (a < 0.02) continue;
 
-      const gray = bg && !active;
+      const gray = bg && !active && !lit;
       const R = r * 5.5;
       ctx.globalAlpha = a;
       ctx.drawImage(this.glow(n.ci, gray), n.sx - R, n.sy - R, R * 2, R * 2);

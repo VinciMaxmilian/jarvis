@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
 import { getApiBase } from '../config'
-import { useTheme } from '../contexts/ThemeContext'
+import { Check, CloudOff, Lock } from 'lucide-react'
+import { PageHeader } from '../components/ui'
+import { ThemeToggle } from '../components/ThemeToggle'
 
 const DEFAULT_SYSTEM_PROMPT = `Você é o Jarvis, um sistema operacional cognitivo pessoal. Você ajuda o dono a alcançar objetivos delegando tarefas e usando ferramentas.
 
@@ -22,7 +24,7 @@ const GUARDRAILS = [
 type ProviderOption = { id: string; default_model: string }
 
 export default function RulesPage() {
-  const { theme, toggleTheme } = useTheme()
+  const [apiError, setApiError] = useState(false)
   const [systemPrompt, setSystemPrompt] = useState(DEFAULT_SYSTEM_PROMPT)
   const [provider, setProvider] = useState('')
   const [model, setModel] = useState('')
@@ -42,14 +44,14 @@ export default function RulesPage() {
       .catch(console.error)
 
     fetch(`${apiBase}/api/settings/`)
-      .then(r => r.json())
+      .then(r => { if (!r.ok) throw new Error(`settings ${r.status}`); return r.json() })
       .then(data => {
         if (data.provider) setProvider(data.provider)
         if (data.model) setModel(data.model)
         if (data.temperature !== undefined) setTemperature(data.temperature.toString())
         if (data.system_prompt) setSystemPrompt(data.system_prompt)
       })
-      .catch(console.error)
+      .catch(err => { console.error(err); setApiError(true) })
   }, [])
 
   // Trocar de provider troca o modelo junto. Manter `gemini-2.5-flash` ao mudar
@@ -80,282 +82,155 @@ export default function RulesPage() {
   }
 
   return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'column',
-      height: '100%',
-    }}>
-      {/* Header */}
-      <div style={{
-        padding: '12px 20px',
-        borderBottom: '1px solid hsl(var(--border-dim))',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-      }}>
-        <span className="mono glow-text" style={{
-          color: 'hsl(var(--neon-cyan))',
-          fontSize: 12,
-          letterSpacing: '0.1em',
-        }}>PROTOCOLS & GUARDRAILS</span>
-      </div>
+    <div className="page">
+      <PageHeader title="Ajustes" subtitle="Diretiva, limites, modelo e aparência" />
 
-      <div style={{
-        flex: 1,
-        overflowY: 'auto',
-        padding: 20,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 24,
-      }}>
-        {/* System Prompt */}
-        <section>
-          <h3 className="mono" style={{
-            color: 'hsl(var(--neon-cyan))',
-            fontSize: 11,
-            letterSpacing: '0.1em',
-            marginBottom: 12,
-          }}>
-            SYSTEM DIRECTIVE
-          </h3>
-          <div className="hud-panel" style={{ padding: 16 }}>
-            <textarea
-              value={systemPrompt}
-              onChange={e => setSystemPrompt(e.target.value)}
-              rows={8}
-              style={{
-                width: '100%',
-                background: 'hsl(var(--hud-panel))',
-                border: '1px solid hsl(var(--border-dim))',
-                borderRadius: 'var(--radius)',
-                color: 'hsl(var(--text-primary))',
-                padding: '10px 12px',
-                fontSize: 12,
-                lineHeight: 1.7,
-                fontFamily: "'JetBrains Mono', monospace",
-                resize: 'vertical',
-                outline: 'none',
-              }}
-              onFocus={e => {
-                e.currentTarget.style.borderColor = 'hsl(var(--neon-cyan) / 0.4)'
-              }}
-              onBlur={e => {
-                e.currentTarget.style.borderColor = 'hsl(var(--border-dim))'
-              }}
-            />
-            <div style={{
-              display: 'flex',
-              justifyContent: 'flex-end',
-              marginTop: 10,
-            }}>
-              <button
-                onClick={handleSave}
-                style={{
-                  padding: '8px 16px',
-                  borderRadius: 'var(--radius)',
-                  border: '1px solid hsl(var(--neon-cyan) / 0.3)',
-                  background: saved
-                    ? 'hsl(var(--neon-green) / 0.15)'
-                    : 'hsl(var(--neon-cyan) / 0.1)',
-                  color: saved ? 'hsl(var(--neon-green))' : 'hsl(var(--neon-cyan))',
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  letterSpacing: '0.05em',
-                  textTransform: 'uppercase',
-                  transition: 'all 0.2s',
-                }}
-              >
-                {saved ? '✓ SAVED' : 'SAVE DIRECTIVE'}
-              </button>
+      <div className="page-body">
+        <div className="page-container">
+          {apiError && (
+            <div className="alert alert-warning animate-fade-in" role="status">
+              <CloudOff />
+              <span>Não foi possível ler as configurações da API. Os valores abaixo são os padrões locais.</span>
             </div>
-          </div>
-        </section>
+          )}
 
-        {/* Guardrails */}
-        <section>
-          <h3 className="mono" style={{
-            color: 'hsl(var(--neon-cyan))',
-            fontSize: 11,
-            letterSpacing: '0.1em',
-            marginBottom: 12,
-          }}>
-            GUARDRAILS
-          </h3>
-          <div style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-          }}>
-            {GUARDRAILS.map(g => (
-              <div
-                key={g.id}
-                className="hud-panel"
-                style={{
-                  padding: '12px 16px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <span style={{
-                  fontSize: 12,
-                  color: 'hsl(var(--text-primary))',
-                }}>
-                  {g.label}
-                </span>
-                <span className="mono" style={{
-                  fontSize: 12,
-                  color: g.editable ? 'hsl(var(--neon-cyan))' : 'hsl(var(--text-muted))',
-                }}>
-                  {g.value}
-                </span>
+          {/* Diretiva do sistema */}
+          <section className="section">
+            <div className="section-head">
+              <div>
+                <h2 className="section-title">Diretiva do sistema</h2>
+                <p className="section-desc">Prompt base que orienta todas as respostas do Jarvis.</p>
               </div>
-            ))}
-          </div>
-        </section>
-
-        {/* Appearance Config */}
-        <section>
-          <h3 className="mono" style={{
-            color: 'hsl(var(--neon-cyan))',
-            fontSize: 11,
-            letterSpacing: '0.1em',
-            marginBottom: 12,
-          }}>
-            APPEARANCE
-          </h3>
-          <div className="hud-panel" style={{ padding: 16 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span className="mono" style={{ fontSize: 12, color: 'hsl(var(--text-secondary))' }}>THEME</span>
-              <button
-                onClick={toggleTheme}
-                style={{
-                  background: 'hsl(var(--hud-bg))',
-                  border: '1px solid hsl(var(--border-dim))',
-                  color: 'hsl(var(--neon-cyan))',
-                  padding: '4px 12px',
-                  borderRadius: 'var(--radius)',
-                  cursor: 'pointer',
-                  fontSize: 12,
-                  fontFamily: 'inherit',
-                  textTransform: 'uppercase'
-                }}
-              >
-                {theme} MODE
-              </button>
+              <span className="muted tnum" style={{ fontSize: 11 }}>{systemPrompt.length} caracteres</span>
             </div>
-          </div>
-        </section>
-
-        {/* Chief AI Config */}
-        <section>
-          <h3 className="mono" style={{
-            color: 'hsl(var(--neon-cyan))',
-            fontSize: 11,
-            letterSpacing: '0.1em',
-            marginBottom: 12,
-          }}>
-            CHIEF AI CONFIG
-          </h3>
-          <div className="hud-panel" style={{ padding: 16 }}>
-            <div style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 16,
-            }}>
-              {/* Provider */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span className="mono" style={{ fontSize: 12, color: 'hsl(var(--text-secondary))' }}>PROVIDER</span>
-                <select
-                  value={provider}
-                  onChange={e => handleProviderChange(e.target.value)}
-                  style={{
-                    background: 'hsl(var(--hud-bg))',
-                    border: '1px solid hsl(var(--border-dim))',
-                    color: 'hsl(var(--neon-green))',
-                    padding: '4px 8px',
-                    borderRadius: 'var(--radius)',
-                    outline: 'none',
-                    fontSize: 12,
-                    fontFamily: 'inherit',
-                  }}
-                >
-                  {/* Provider persistido que sumiu do catálogo continua visível,
-                      senão o select mostraria outro valor sem o dono ter mexido. */}
-                  {provider && !providers.some(p => p.id === provider) && (
-                    <option value={provider}>{provider} (não registrado)</option>
-                  )}
-                  {providers.map(p => (
-                    <option key={p.id} value={p.id}>{p.id}</option>
-                  ))}
-                </select>
+            <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <textarea
+                className="textarea mono"
+                value={systemPrompt}
+                onChange={e => setSystemPrompt(e.target.value)}
+                rows={9}
+                aria-label="Diretiva do sistema"
+                style={{ fontSize: 12.5 }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <SaveButton saved={saved} onClick={handleSave} label="Salvar diretiva" />
               </div>
+            </div>
+          </section>
 
-              {/* Model */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span className="mono" style={{ fontSize: 12, color: 'hsl(var(--text-secondary))' }}>MODEL</span>
-                <input
-                  type="text"
-                  value={model}
-                  onChange={e => setModel(e.target.value)}
-                  style={{
-                    background: 'hsl(var(--hud-bg))',
-                    border: '1px solid hsl(var(--border-dim))',
-                    color: 'hsl(var(--neon-purple))',
-                    padding: '4px 8px',
-                    borderRadius: 'var(--radius)',
-                    outline: 'none',
-                    fontSize: 12,
-                    fontFamily: 'inherit',
-                    width: 180,
-                    textAlign: 'right',
-                  }}
-                />
-              </div>
-
-              {/* Temperature */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span className="mono" style={{ fontSize: 12, color: 'hsl(var(--text-secondary))' }}>TEMP</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {/* Modelo */}
+          <section className="section">
+            <div>
+              <h2 className="section-title">Modelo principal</h2>
+              <p className="section-desc">Provedor e parâmetros do agente-chefe.</p>
+            </div>
+            <div className="card">
+              <div className="rows">
+                <div className="row">
+                  <div>
+                    <div className="row-label">Provedor</div>
+                    <div className="row-hint">Trocar o provedor ajusta o modelo padrão.</div>
+                  </div>
+                  <select
+                    className="select"
+                    value={provider}
+                    onChange={e => handleProviderChange(e.target.value)}
+                    style={{ width: 200 }}
+                    aria-label="Provedor"
+                  >
+                    {/* Provider persistido que sumiu do catálogo continua visível,
+                        senão o select mostraria outro valor sem o dono ter mexido. */}
+                    {provider && !providers.some(p => p.id === provider) && (
+                      <option value={provider}>{provider} (não registrado)</option>
+                    )}
+                    {!provider && providers.length === 0 && <option value="">—</option>}
+                    {providers.map(p => (
+                      <option key={p.id} value={p.id}>{p.id}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="row">
+                  <div className="row-label">Modelo</div>
                   <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.1"
-                    value={temperature}
-                    onChange={e => setTemperature(e.target.value)}
-                    style={{ accentColor: 'hsl(var(--neon-amber))' }}
+                    className="input mono"
+                    type="text"
+                    value={model}
+                    onChange={e => setModel(e.target.value)}
+                    placeholder="ex.: gemini-2.5-flash"
+                    style={{ width: 200, fontSize: 12 }}
+                    aria-label="Modelo"
                   />
-                  <span className="mono" style={{ color: 'hsl(var(--neon-amber))', fontSize: 12, minWidth: 24, textAlign: 'right' }}>
-                    {temperature}
-                  </span>
+                </div>
+                <div className="row">
+                  <div>
+                    <div className="row-label">Temperatura</div>
+                    <div className="row-hint">Mais baixa = respostas mais previsíveis.</div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <input
+                      className="range"
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.1"
+                      value={temperature}
+                      onChange={e => setTemperature(e.target.value)}
+                      aria-label="Temperatura"
+                    />
+                    <span className="badge badge-neutral mono" style={{ minWidth: 38, justifyContent: 'center' }}>
+                      {Number(temperature).toFixed(1)}
+                    </span>
+                  </div>
                 </div>
               </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '12px 20px', borderTop: '1px solid var(--border)' }}>
+                <SaveButton saved={saved} onClick={handleSave} label="Aplicar" />
+              </div>
             </div>
-            
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
-              <button
-                onClick={handleSave}
-                style={{
-                  padding: '8px 16px',
-                  borderRadius: 'var(--radius)',
-                  border: '1px solid hsl(var(--neon-cyan) / 0.3)',
-                  background: 'hsl(var(--neon-cyan) / 0.1)',
-                  color: 'hsl(var(--neon-cyan))',
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  letterSpacing: '0.05em',
-                  textTransform: 'uppercase',
-                }}
-              >
-                APPLY CONFIG
-              </button>
+          </section>
+
+          {/* Guardrails */}
+          <section className="section">
+            <div>
+              <h2 className="section-title">Limites de segurança</h2>
+              <p className="section-desc">Guardrails aplicados pelo orquestrador.</p>
             </div>
-          </div>
-        </section>
+            <div className="card rows">
+              {GUARDRAILS.map(g => (
+                <div key={g.id} className="row" style={{ minHeight: 46 }}>
+                  <span className="row-label" style={{ fontWeight: 400 }}>{g.label}</span>
+                  <span className={g.editable ? 'badge badge-accent mono' : 'badge badge-neutral'}>
+                    {g.editable ? null : <Lock size={11} />}
+                    {g.value}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* Aparência */}
+          <section className="section">
+            <div>
+              <h2 className="section-title">Aparência</h2>
+              <p className="section-desc">Tema da interface, salvo neste dispositivo.</p>
+            </div>
+            <div className="card">
+              <div className="row">
+                <div className="row-label">Tema</div>
+                <div style={{ width: 200 }}><ThemeToggle /></div>
+              </div>
+            </div>
+          </section>
+        </div>
       </div>
     </div>
+  )
+}
+
+function SaveButton({ saved, onClick, label }: { saved: boolean; onClick: () => void; label: string }) {
+  return (
+    <button className={`btn ${saved ? 'is-success' : 'btn-primary'}`} onClick={onClick} style={{ minWidth: 132 }}>
+      {saved ? <><Check /> Salvo</> : label}
+    </button>
   )
 }

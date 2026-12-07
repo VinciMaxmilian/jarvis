@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getApiBase } from '../config'
+import { ChevronRight, CloudOff } from 'lucide-react'
+import { Badge, EmptyState, Skeleton } from './ui'
 
 /* ------------------------------------------------------------------------- *
  * Painel dos cinco níveis de memória (`plan.md` §10), ao lado do grafo.
@@ -76,7 +78,8 @@ export function MemoryLevels({ intervaloMs = 4000 }: { intervaloMs?: number }) {
       if (document.visibilityState !== 'visible') return
       try {
         const res = await fetch(`${apiBase}/api/memory/levels`)
-        if (!res.ok || !vivo) return
+        if (!vivo) return
+        if (!res.ok) { setErro(`API respondeu ${res.status}`); return }
         const data = await res.json()
         setLevels(data.levels ?? [])
         setErro(null)
@@ -98,147 +101,116 @@ export function MemoryLevels({ intervaloMs = 4000 }: { intervaloMs?: number }) {
   }, [apiBase, intervaloMs])
 
   return (
-    <div
-      className="mono"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        overflowY: 'auto',
-        borderLeft: '1px solid hsl(var(--border-dim))',
-        fontSize: 11,
-      }}
-    >
-      <div
-        style={{
-          padding: '12px 14px',
-          borderBottom: '1px solid hsl(var(--border-dim))',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          position: 'sticky',
-          top: 0,
-          background: 'hsl(var(--hud-panel))',
-          zIndex: 1,
-        }}
-      >
-        <span className="glow-text" style={{ color: 'hsl(var(--neon-cyan))', letterSpacing: '0.1em' }}>
-          5 NÍVEIS
-        </span>
-        <span style={{ color: 'hsl(var(--text-muted))', fontSize: 10 }}>
-          {erro ?? 'ao vivo'}
-        </span>
+    <div style={{
+      display: 'flex', flexDirection: 'column', height: '100%', overflowY: 'auto',
+      borderLeft: '1px solid var(--border)', background: 'var(--bg)',
+    }}>
+      <div style={{
+        position: 'sticky', top: 0, zIndex: 1,
+        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+        padding: '14px 16px', borderBottom: '1px solid var(--border)',
+        background: 'color-mix(in srgb, var(--bg) 90%, transparent)', backdropFilter: 'blur(8px)',
+      }}>
+        <div>
+          <div className="section-title">Níveis de memória</div>
+          <div className="section-desc">Do mais efêmero ao mais durável</div>
+        </div>
+        {erro
+          ? <Badge tone="danger" dot title={erro}>Offline</Badge>
+          : <Badge tone="success" dot live>Ao vivo</Badge>}
       </div>
 
-      {levels.map(level => {
-        const expandido = aberto === level.id
-        const vazio = level.items.length === 0
-        return (
-          <div key={level.id} style={{ borderBottom: '1px solid hsl(var(--border-dim))' }}>
-            <button
-              onClick={() => setAberto(expandido ? null : level.id)}
-              style={{
-                width: '100%',
-                background: 'transparent',
-                border: 'none',
-                borderLeft: `2px solid ${cor(level.id)}`,
-                padding: '10px 14px',
-                cursor: 'pointer',
-                textAlign: 'left',
-                fontFamily: 'monospace',
-                fontSize: 11,
-                color: 'inherit',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 4,
-              }}
-            >
-              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ color: cor(level.id), letterSpacing: '0.08em' }}>
-                  {level.name.toUpperCase()}
+      <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {levels.map(level => {
+          const expandido = aberto === level.id
+          const vazio = level.items.length === 0
+          return (
+            <div key={level.id} className="card" style={{ overflow: 'hidden' }}>
+              <button
+                onClick={() => setAberto(expandido ? null : level.id)}
+                aria-expanded={expandido}
+                className="level-toggle"
+                style={{
+                  border: 0, background: 'transparent', padding: '11px 12px',
+                  display: 'flex', flexDirection: 'column', gap: 3, color: 'inherit',
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
+                  <span className="dot" style={{ color: cor(level.id), width: 8, height: 8 }} />
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>{level.name}</span>
+                  <span className="badge badge-neutral tnum" style={{ height: 18, padding: '0 6px' }}>{level.count}</span>
+                  <ChevronRight size={14} style={{
+                    marginLeft: 'auto', color: 'var(--text-3)',
+                    transform: expandido ? 'rotate(90deg)' : 'none',
+                    transition: 'transform var(--dur-1) var(--ease)',
+                  }} />
                 </span>
-                <span
-                  style={{
-                    color: 'hsl(var(--text-muted))',
-                    border: '1px solid hsl(var(--border-dim))',
-                    borderRadius: 3,
-                    padding: '0 5px',
-                    fontSize: 10,
-                  }}
-                >
-                  {level.count}
+                <span style={{ fontSize: 12, color: 'var(--text-2)', lineHeight: 1.45, paddingLeft: 16 }}>
+                  {level.subtitle}
                 </span>
-                <span style={{ marginLeft: 'auto', color: 'hsl(var(--text-muted))', fontSize: 10 }}>
-                  {expandido ? '−' : '+'}
+                <span style={{ fontSize: 11, color: 'var(--text-3)', paddingLeft: 16 }}>
+                  Vida útil: {level.lifetime}
+                  {level.backend ? ` · ${level.backend}` : ''}
                 </span>
-              </span>
-              <span style={{ color: 'hsl(var(--text-muted))', fontSize: 10, lineHeight: 1.4 }}>
-                {level.subtitle}
-              </span>
-              <span style={{ color: 'hsl(var(--text-muted))', fontSize: 9, opacity: 0.75 }}>
-                vida útil: {level.lifetime}
-                {level.backend ? ` · ${level.backend}` : ''}
-              </span>
-            </button>
+              </button>
 
-            {expandido && (
-              <div style={{ padding: '0 14px 12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {level.error && (
-                  <span style={{ color: 'hsl(var(--neon-red))', fontSize: 10 }}>
-                    erro ao ler o nível: {level.error}
-                  </span>
-                )}
-                {vazio && !level.error && (
-                  <span style={{ color: 'hsl(var(--text-muted))', fontSize: 10, lineHeight: 1.5 }}>
-                    {level.empty_hint ?? 'Vazio.'}
-                  </span>
-                )}
-                {level.items.map(item => (
-                  <div
-                    key={item.id}
-                    style={{
-                      borderLeft: '1px solid hsl(var(--border-dim))',
-                      paddingLeft: 8,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 2,
-                    }}
-                  >
-                    <span style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
-                      <span style={{ color: cor(level.id), fontSize: 10 }}>{item.title}</span>
-                      {item.badge && (
-                        <span style={{ color: 'hsl(var(--text-muted))', fontSize: 9 }}>
-                          {item.badge}
+              {expandido && (
+                <div className="animate-fade-in" style={{
+                  padding: '4px 12px 12px 28px', display: 'flex', flexDirection: 'column', gap: 10,
+                }}>
+                  {level.error && (
+                    <div className="alert alert-danger" style={{ padding: '8px 10px', fontSize: 12 }}>
+                      Erro ao ler o nível: {level.error}
+                    </div>
+                  )}
+                  {vazio && !level.error && (
+                    <span style={{ color: 'var(--text-3)', fontSize: 12, lineHeight: 1.5 }}>
+                      {level.empty_hint ?? 'Nada por aqui ainda.'}
+                    </span>
+                  )}
+                  {level.items.map(item => (
+                    <div key={item.id} style={{
+                      borderLeft: `2px solid color-mix(in srgb, ${cor(level.id)} 45%, transparent)`,
+                      paddingLeft: 10, display: 'flex', flexDirection: 'column', gap: 2,
+                    }}>
+                      <span style={{ display: 'flex', gap: 6, alignItems: 'baseline', minWidth: 0 }}>
+                        <span style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--text)' }}>{item.title}</span>
+                        {item.badge && <span style={{ color: 'var(--text-3)', fontSize: 11 }}>{item.badge}</span>}
+                        {item.promoted && (
+                          <span className="badge badge-accent" style={{ height: 17, fontSize: 10 }}
+                            title="Já passou do limiar: é padrão, e entra no contexto de planejamento.">
+                            padrão
+                          </span>
+                        )}
+                        <span className="mono" style={{ marginLeft: 'auto', color: 'var(--text-3)', fontSize: 10.5, whiteSpace: 'nowrap' }}>
+                          {quando(item.at)}
                         </span>
-                      )}
-                      {item.promoted && (
-                        <span
-                          style={{ color: 'hsl(var(--neon-cyan))', fontSize: 9 }}
-                          title="Já passou do limiar: é padrão, e entra no contexto de planejamento."
-                        >
-                          padrão
-                        </span>
-                      )}
-                      <span style={{ marginLeft: 'auto', color: 'hsl(var(--text-muted))', fontSize: 9 }}>
-                        {quando(item.at)}
                       </span>
-                    </span>
-                    <span style={{ color: 'hsl(var(--text-secondary))', fontSize: 10, lineHeight: 1.45 }}>
-                      {item.detail}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )
-      })}
+                      <span style={{ color: 'var(--text-2)', fontSize: 12, lineHeight: 1.5 }}>{item.detail}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        })}
 
-      {levels.length === 0 && !erro && (
-        <span style={{ padding: 14, color: 'hsl(var(--text-muted))', fontSize: 10 }}>
-          carregando níveis…
-        </span>
-      )}
+        {levels.length === 0 && !erro && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} aria-busy="true" aria-label="Carregando níveis">
+            {Array.from({ length: 5 }, (_, i) => (
+              <div key={i} className="card" style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <Skeleton w="40%" h={11} />
+                <Skeleton w="85%" h={9} />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {levels.length === 0 && erro && (
+          <EmptyState icon={<CloudOff />} title="Sem contato com a API"
+            text="Os níveis aparecem aqui assim que o backend responder. Nova tentativa a cada 4s." />
+        )}
+      </div>
     </div>
   )
 }

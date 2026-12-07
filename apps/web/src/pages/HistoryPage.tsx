@@ -1,5 +1,8 @@
 import { useState, useEffect } from 'react'
 import { getApiBase } from '../config'
+import { Target, MessageSquare, BarChart3, ChevronRight, CloudOff } from 'lucide-react'
+import { PageHeader, EmptyState, SkeletonList, StatusBadge } from '../components/ui'
+import { toolColorClass } from '../components/toolColor'
 
 interface GoalSummary {
   id: string
@@ -45,17 +48,6 @@ interface StatsResponse {
   tools: ToolUsage[]
 }
 
-const STATUS_MAP: Record<string, string> = {
-  draft: 'status-pending',
-  active: 'status-active',
-  blocked: 'status-pending',
-  done: 'status-done',
-  failed: 'status-failed',
-  cancelled: 'status-failed',
-  pending: 'status-pending',
-  running: 'status-active',
-  waiting_approval: 'status-pending',
-}
 
 export default function HistoryPage({ onSelectChat }: { onSelectChat?: (id: string) => void }) {
   const [activeTab, setActiveTab] = useState<'goals' | 'chats' | 'stats'>('goals')
@@ -71,26 +63,36 @@ export default function HistoryPage({ onSelectChat }: { onSelectChat?: (id: stri
   // Stats State
   const [stats, setStats] = useState<StatsResponse | null>(null)
 
+  // Só apresentação: qual aba está buscando (skeleton) e qual falhou (estado offline).
+  const [carregando, setCarregando] = useState<string | null>(null)
+  const [falhou, setFalhou] = useState<string | null>(null)
+
   useEffect(() => {
     let mounted = true;
 
     const apiBase = getApiBase();
+    const inicio = (tab: string) => { setCarregando(tab); setFalhou(null) }
+    const fim = () => setCarregando(null)
+    const erro = (tab: string) => () => { setCarregando(null); setFalhou(tab) }
 
     if (activeTab === 'goals' && goals.length === 0) {
+      inicio('goals')
       fetch(`${apiBase}/api/goals/`)
         .then(r => r.ok ? r.json() : [])
-        .then(data => { if (mounted) setGoals(data); })
-        .catch(() => {})
+        .then(data => { if (mounted) setGoals(data); fim() })
+        .catch(erro('goals'))
     } else if (activeTab === 'chats' && chats.length === 0) {
+      inicio('chats')
       fetch(`${apiBase}/api/history/chats`)
         .then(r => r.ok ? r.json() : [])
-        .then(data => { if (mounted) setChats(data); })
-        .catch(() => {})
+        .then(data => { if (mounted) setChats(data); fim() })
+        .catch(erro('chats'))
     } else if (activeTab === 'stats' && stats === null) {
+      inicio('stats')
       fetch(`${apiBase}/api/history/stats`)
         .then(r => r.ok ? r.json() : null)
-        .then(data => { if (mounted) setStats(data); })
-        .catch(() => {})
+        .then(data => { if (mounted) setStats(data); fim() })
+        .catch(erro('stats'))
     }
 
     return () => { mounted = false; };
@@ -112,234 +114,210 @@ export default function HistoryPage({ onSelectChat }: { onSelectChat?: (id: stri
     setExpandedGoal(expandedGoal === goalId ? null : goalId)
   }
 
-  return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'column',
-      height: '100%',
-    }}>
-      {/* Header with Tabs */}
-      <div style={{
-        padding: '12px 20px',
-        borderBottom: '1px solid hsl(var(--border-dim))',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-      }}>
-        <div style={{ display: 'flex', gap: 16 }}>
-          {(['goals', 'chats', 'stats'] as const).map(tab => (
-            <button
-              key={tab}
-              onClick={() => setActiveTab(tab)}
-              className="mono"
-              style={{
-                background: 'none',
-                border: 'none',
-                color: activeTab === tab ? 'hsl(var(--neon-cyan))' : 'hsl(var(--text-muted))',
-                fontSize: 12,
-                letterSpacing: '0.1em',
-                cursor: 'pointer',
-                textTransform: 'uppercase',
-                textShadow: activeTab === tab ? '0 0 8px hsl(var(--neon-cyan) / 0.4)' : 'none',
-                padding: '4px 0',
-                borderBottom: activeTab === tab ? '2px solid hsl(var(--neon-cyan))' : '2px solid transparent',
-              }}
-            >
-              {tab === 'goals' ? 'MISSÕES' : tab === 'chats' ? 'CHATS' : 'ESTATÍSTICAS'}
-            </button>
-          ))}
-        </div>
-      </div>
+  const TABS = [
+    { id: 'goals', label: 'Missões', Icon: Target },
+    { id: 'chats', label: 'Conversas', Icon: MessageSquare },
+    { id: 'stats', label: 'Uso', Icon: BarChart3 },
+  ] as const
 
-      {/* Content Area */}
-      <div style={{
-        flex: 1,
-        overflowY: 'auto',
-        padding: 20,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 12,
-      }}>
-        {/* TAB: GOALS */}
-        {activeTab === 'goals' && (
-          <>
-            {goals.length === 0 && (
-              <div style={{
-                flex: 1, display: 'flex', flexDirection: 'column',
-                alignItems: 'center', justifyContent: 'center', gap: 12, opacity: 0.5,
-              }}>
-                <div style={{ fontSize: 40 }}>📋</div>
-                <p className="mono" style={{ color: 'hsl(var(--text-muted))', textAlign: 'center', fontSize: 12 }}>
-                  NO MISSIONS RECORDED
-                </p>
-              </div>
-            )}
-            {goals.map(goal => (
-              <div key={goal.id} className="animate-fade-in">
+  const carregandoAqui = carregando === activeTab
+  const falhouAqui = falhou === activeTab
+  const offline = (
+    <EmptyState icon={<CloudOff />} title="Sem conexão com a API"
+      text="Não foi possível carregar o histórico. Verifique se o backend está rodando e volte a esta aba." />
+  )
+
+  return (
+    <div className="page">
+      <PageHeader
+        title="Histórico"
+        subtitle="Missões, conversas e consumo"
+        actions={
+          <div className="seg" role="tablist" aria-label="Seções do histórico">
+            {TABS.map(({ id, label, Icon }) => (
+              <button key={id} role="tab" aria-selected={activeTab === id} className="seg-opt" onClick={() => setActiveTab(id)}>
+                <Icon />{label}
+              </button>
+            ))}
+          </div>
+        }
+      />
+
+      <div className="page-body">
+        <div className="page-container" style={{ gap: 10, minHeight: '100%' }}>
+          {carregandoAqui && <SkeletonList rows={4} />}
+
+          {/* MISSÕES */}
+          {activeTab === 'goals' && !carregandoAqui && (
+            <>
+              {goals.length === 0 && (falhouAqui ? offline : (
+                <EmptyState icon={<Target />} title="Nenhuma missão ainda"
+                  text="Quando o Jarvis planejar um objetivo com tarefas, ele aparece aqui com o progresso de cada etapa." />
+              ))}
+              {goals.map((goal, i) => {
+                const aberto = expandedGoal === goal.id
+                return (
+                  <div key={goal.id} className="animate-fade-in" style={{ animationDelay: `${Math.min(i, 10) * 25}ms` }}>
+                    <button
+                      onClick={() => loadTasks(goal.id)}
+                      className={`card card-pad card-interactive ${aberto ? 'is-active' : ''}`}
+                      aria-expanded={aberto}
+                      style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%' }}>
+                        <ChevronRight size={15} style={{
+                          color: 'var(--text-3)', flexShrink: 0,
+                          transform: aberto ? 'rotate(90deg)' : 'none', transition: 'transform var(--dur-1) var(--ease)',
+                        }} />
+                        <span style={{ fontSize: 14, fontWeight: 500, color: 'var(--text)', flex: 1, minWidth: 0 }}>
+                          {goal.title}
+                        </span>
+                        <StatusBadge status={goal.status} />
+                      </div>
+                      {goal.description && (
+                        <p style={{ fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.55, paddingLeft: 25 }}>
+                          {goal.description}
+                        </p>
+                      )}
+                      <span className="tnum" style={{ fontSize: 11, color: 'var(--text-3)', paddingLeft: 25 }}>
+                        {new Date(goal.created_at).toLocaleString('pt-BR')}
+                      </span>
+                    </button>
+
+                    {aberto && tasks[goal.id] && (
+                      <div style={{
+                        marginLeft: 26, paddingLeft: 16, marginTop: 8, paddingBottom: 4,
+                        borderLeft: '1px solid var(--border-strong)',
+                        display: 'flex', flexDirection: 'column', gap: 6,
+                      }}>
+                        {tasks[goal.id].length === 0 && (
+                          <span style={{ fontSize: 12, color: 'var(--text-3)', padding: '6px 0' }}>Sem tarefas registradas.</span>
+                        )}
+                        {tasks[goal.id].map((task, j) => (
+                          <div key={task.id} className="card animate-slide-in"
+                            style={{ padding: '10px 14px', animationDelay: `${j * 30}ms` }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                              <span style={{ fontSize: 13, color: 'var(--text)' }}>{task.title}</span>
+                              <StatusBadge status={task.status} />
+                            </div>
+                            {task.tool && (
+                              <span className={`tool-chip ${toolColorClass(task.tool)}`} style={{ marginTop: 6 }}>
+                                <span className="tool-dot" />{task.tool}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </>
+          )}
+
+          {/* CONVERSAS */}
+          {activeTab === 'chats' && !carregandoAqui && (
+            <>
+              {chats.length === 0 && (falhouAqui ? offline : (
+                <EmptyState icon={<MessageSquare />} title="Nenhuma conversa salva"
+                  text="As conversas com o Jarvis ficam aqui. Clique em uma para retomá-la." />
+              ))}
+              {chats.map((chat, i) => (
                 <button
-                  onClick={() => loadTasks(goal.id)}
-                  className="hud-panel"
-                  style={{
-                    width: '100%', padding: '14px 16px', cursor: 'pointer', textAlign: 'left',
-                    border: expandedGoal === goal.id ? '1px solid hsl(var(--neon-cyan) / 0.3)' : undefined,
-                    background: expandedGoal === goal.id ? 'hsl(var(--neon-cyan) / 0.03)' : undefined,
-                  }}
+                  key={chat.id}
+                  className="card card-pad card-interactive animate-fade-in"
+                  style={{ display: 'flex', flexDirection: 'column', gap: 6, animationDelay: `${Math.min(i, 10) * 25}ms` }}
+                  onClick={() => onSelectChat?.(chat.id)}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                    <span style={{ fontSize: 13, fontWeight: 500, color: 'hsl(var(--text-primary))' }}>
-                      {goal.title}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, width: '100%' }}>
+                    <span style={{ fontSize: 14, fontWeight: 500, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {chat.title}
                     </span>
-                    <span className={`status-badge ${STATUS_MAP[goal.status] || ''}`}>
-                      {goal.status}
+                    <span className="tnum" style={{ fontSize: 11, color: 'var(--text-3)', whiteSpace: 'nowrap' }}>
+                      {new Date(chat.updated_at).toLocaleString('pt-BR')}
                     </span>
                   </div>
-                  {goal.description && (
-                    <p style={{ fontSize: 12, color: 'hsl(var(--text-secondary))', lineHeight: 1.5, marginBottom: 6 }}>
-                      {goal.description}
-                    </p>
-                  )}
-                  <span className="mono" style={{ fontSize: 10, color: 'hsl(var(--text-muted))' }}>
-                    {new Date(goal.created_at).toLocaleString('pt-BR')}
+                  <p style={{
+                    fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.5, width: '100%',
+                    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                  }}>
+                    {chat.preview_text}
+                  </p>
+                  <span style={{ fontSize: 11, color: 'var(--text-3)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <MessageSquare size={11} /> {chat.message_count} {chat.message_count === 1 ? 'mensagem' : 'mensagens'}
                   </span>
                 </button>
+              ))}
+            </>
+          )}
 
-                {expandedGoal === goal.id && tasks[goal.id] && (
-                  <div style={{
-                    marginLeft: 20, borderLeft: '2px solid hsl(var(--neon-cyan) / 0.2)',
-                    paddingLeft: 16, marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8,
-                  }}>
-                    {tasks[goal.id].map(task => (
-                      <div key={task.id} className="animate-slide-in hud-panel" style={{ padding: '10px 12px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                          <span style={{ fontSize: 12, color: 'hsl(var(--text-primary))' }}>{task.title}</span>
-                          <span className={`status-badge ${STATUS_MAP[task.status] || ''}`}>{task.status}</span>
+          {/* USO */}
+          {activeTab === 'stats' && !carregandoAqui && !stats && (falhouAqui ? offline : (
+            <EmptyState icon={<BarChart3 />} title="Sem estatísticas" text="Ainda não há consumo registrado." />
+          ))}
+          {activeTab === 'stats' && !carregandoAqui && stats && (
+            <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+              <section className="section">
+                <div>
+                  <h2 className="section-title">Tokens por modelo</h2>
+                  <p className="section-desc">Entrada e saída acumuladas.</p>
+                </div>
+                {stats.models.length === 0 ? (
+                  <div className="card card-pad muted" style={{ fontSize: 12.5 }}>Sem dados ainda.</div>
+                ) : (
+                  <div className="card rows">
+                    {stats.models.map(m => {
+                      const total = m.input_tokens + m.output_tokens || 1
+                      return (
+                        <div key={m.model} className="row" style={{ flexWrap: 'wrap' }}>
+                          <span className="mono" style={{ fontSize: 12.5, color: 'var(--text)' }}>{m.model}</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+                            <div style={{ width: 120, height: 4, borderRadius: 999, background: 'var(--surface-2)', overflow: 'hidden', display: 'flex' }}
+                              title="Proporção entrada/saída">
+                              <span style={{ width: `${(m.input_tokens / total) * 100}%`, background: 'var(--accent)' }} />
+                              <span style={{ flex: 1, background: 'var(--color-accent-300)' }} />
+                            </div>
+                            <Metric label="Entrada" value={m.input_tokens} />
+                            <Metric label="Saída" value={m.output_tokens} />
+                          </div>
                         </div>
-                        {task.tool && (
-                          <span className="mono" style={{ fontSize: 10, color: 'hsl(var(--neon-purple))', marginTop: 4, display: 'block' }}>
-                            ⚡ {task.tool}
-                          </span>
-                        )}
-                      </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </section>
+
+              <section className="section">
+                <div>
+                  <h2 className="section-title">Chamadas de ferramentas</h2>
+                  <p className="section-desc">Total desde o início.</p>
+                </div>
+                {stats.tools.length === 0 ? (
+                  <div className="card card-pad muted" style={{ fontSize: 12.5 }}>Nenhuma ferramenta usada ainda.</div>
+                ) : (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    {stats.tools.map(t => (
+                      <span key={t.tool} className="badge" style={{ height: 28, paddingLeft: 10, gap: 8 }}>
+                        <span className="mono" style={{ color: 'var(--text)' }}>{t.tool}</span>
+                        <span className="badge badge-accent tnum" style={{ height: 18 }}>{t.count}×</span>
+                      </span>
                     ))}
                   </div>
                 )}
-              </div>
-            ))}
-          </>
-        )}
-
-        {/* TAB: CHATS */}
-        {activeTab === 'chats' && (
-          <>
-            {chats.length === 0 && (
-              <div style={{
-                flex: 1, display: 'flex', flexDirection: 'column',
-                alignItems: 'center', justifyContent: 'center', gap: 12, opacity: 0.5,
-              }}>
-                <div style={{ fontSize: 40 }}>💬</div>
-                <p className="mono" style={{ color: 'hsl(var(--text-muted))', textAlign: 'center', fontSize: 12 }}>
-                  NO CHAT HISTORY
-                </p>
-              </div>
-            )}
-            {chats.map(chat => (
-              <button 
-                key={chat.id} 
-                className="hud-panel animate-fade-in" 
-                style={{ padding: '14px 16px', textAlign: 'left', cursor: 'pointer', background: 'transparent', border: '1px solid hsl(var(--border-dim))' }}
-                onClick={() => onSelectChat?.(chat.id)}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                  <span style={{ fontSize: 13, fontWeight: 500, color: 'hsl(var(--neon-cyan))' }}>
-                    {chat.title}
-                  </span>
-                  <span className="mono" style={{ fontSize: 10, color: 'hsl(var(--text-muted))' }}>
-                    {new Date(chat.updated_at).toLocaleString('pt-BR')}
-                  </span>
-                </div>
-                <p style={{
-                  fontSize: 12, color: 'hsl(var(--text-secondary))', lineHeight: 1.5,
-                  whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                  background: 'hsl(var(--hud-bg))', padding: '8px 12px', borderRadius: 4,
-                  border: '1px solid hsl(var(--border-dim))'
-                }}>
-                  {chat.preview_text}
-                </p>
-                <div style={{ marginTop: 8, display: 'flex', justifyContent: 'flex-end' }}>
-                  <span className="mono" style={{ fontSize: 10, color: 'hsl(var(--neon-purple))' }}>
-                    {chat.message_count} MESSAGES
-                  </span>
-                </div>
-              </button>
-            ))}
-          </>
-        )}
-
-        {/* TAB: STATS */}
-        {activeTab === 'stats' && stats && (
-          <div className="animate-fade-in" style={{ display: 'grid', gap: 20 }}>
-            {/* Model Usage */}
-            <section className="hud-panel" style={{ padding: 16 }}>
-              <h3 className="mono glow-text" style={{ color: 'hsl(var(--neon-cyan))', fontSize: 11, marginBottom: 16 }}>
-                MODEL USAGE (TOKENS)
-              </h3>
-              {stats.models.length === 0 ? (
-                <span className="mono" style={{ fontSize: 11, color: 'hsl(var(--text-muted))' }}>No data</span>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  {stats.models.map(m => (
-                    <div key={m.model} style={{
-                      display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                      background: 'hsl(var(--hud-bg))', padding: '8px 12px', borderRadius: 4,
-                      border: '1px solid hsl(var(--border-dim))'
-                    }}>
-                      <span className="mono" style={{ fontSize: 12, color: 'hsl(var(--text-primary))' }}>{m.model}</span>
-                      <div style={{ display: 'flex', gap: 16 }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                          <span style={{ fontSize: 10, color: 'hsl(var(--text-muted))' }}>IN</span>
-                          <span className="mono" style={{ fontSize: 11, color: 'hsl(var(--neon-blue))' }}>{m.input_tokens.toLocaleString()}</span>
-                        </div>
-                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                          <span style={{ fontSize: 10, color: 'hsl(var(--text-muted))' }}>OUT</span>
-                          <span className="mono" style={{ fontSize: 11, color: 'hsl(var(--neon-green))' }}>{m.output_tokens.toLocaleString()}</span>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Tools Usage */}
-            <section className="hud-panel" style={{ padding: 16 }}>
-              <h3 className="mono glow-text" style={{ color: 'hsl(var(--neon-purple))', fontSize: 11, marginBottom: 16 }}>
-                TOOL CALLS (LIFETIME)
-              </h3>
-              {stats.tools.length === 0 ? (
-                <span className="mono" style={{ fontSize: 11, color: 'hsl(var(--text-muted))' }}>No tools used yet</span>
-              ) : (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  {stats.tools.map(t => (
-                    <div key={t.tool} style={{
-                      display: 'flex', alignItems: 'center', gap: 8,
-                      background: 'hsl(var(--hud-bg))', padding: '6px 12px', borderRadius: 999,
-                      border: '1px solid hsl(var(--neon-purple) / 0.3)'
-                    }}>
-                      <span className="mono" style={{ fontSize: 11, color: 'hsl(var(--text-primary))' }}>⚡ {t.tool}</span>
-                      <span className="mono" style={{
-                        fontSize: 10, background: 'hsl(var(--neon-purple) / 0.15)',
-                        color: 'hsl(var(--neon-purple))', padding: '2px 6px', borderRadius: 999
-                      }}>
-                        {t.count}x
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
-        )}
+              </section>
+            </div>
+          )}
+        </div>
       </div>
+    </div>
+  )
+}
+
+function Metric({ label, value }: { label: string; value: number }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', minWidth: 64 }}>
+      <span style={{ fontSize: 10.5, color: 'var(--text-3)' }}>{label}</span>
+      <span className="mono" style={{ fontSize: 12.5, color: 'var(--text)' }}>{value.toLocaleString('pt-BR')}</span>
     </div>
   )
 }

@@ -1,19 +1,24 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { NeuralEngine, loadGraph, paletaDoTema, temaEfetivo, type GraphNode, type Theme } from './Engine';
 import { FileExplorer } from './FileExplorer';
+import { Search, Layers, Spline, RotateCw, LocateFixed, FolderTree, X, CloudOff } from 'lucide-react';
+import { EmptyState } from '../ui';
 
 interface NeuralMapProps {
   backgroundMode?: boolean;
   activeNodes?: string[];
+  /** Modo fundo: nós piscam/brilham enquanto o agente pensa. */
+  thinking?: boolean;
   /** Força a variante. Omitido = segue o tema do documento. */
   theme?: Theme;
   url?: string;
 }
 
-export function NeuralMap({ backgroundMode = false, activeNodes, theme, url = '/graph.json' }: NeuralMapProps) {
+export function NeuralMap({ backgroundMode = false, activeNodes, thinking = false, theme, url = '/graph.json' }: NeuralMapProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<NeuralEngine | null>(null);
   const [ready, setReady] = useState(false);
+  const [loadError, setLoadError] = useState(false);
 
   const [showAreas, setShowAreas] = useState(true);
   const [showEdges, setShowEdges] = useState(true);
@@ -54,6 +59,7 @@ export function NeuralMap({ backgroundMode = false, activeNodes, theme, url = '/
 
   useEffect(() => {
     let cancelled = false;
+    setLoadError(false);
     loadGraph(url)
       .then(json => {
         if (cancelled || !canvasRef.current || engineRef.current) return;
@@ -63,7 +69,10 @@ export function NeuralMap({ backgroundMode = false, activeNodes, theme, url = '/
         engineRef.current = engine;
         setReady(true);
       })
-      .catch(err => console.error('Failed to load graph', err));
+      .catch(err => {
+        console.error('Failed to load graph', err);
+        if (!cancelled) setLoadError(true);
+      });
 
     return () => {
       cancelled = true;
@@ -84,6 +93,10 @@ export function NeuralMap({ backgroundMode = false, activeNodes, theme, url = '/
   useEffect(() => {
     if (engineRef.current) engineRef.current.highlightNodes(activeNodes ?? []);
   }, [activeNodes, ready]);
+
+  useEffect(() => {
+    engineRef.current?.setThinking(thinking);
+  }, [thinking, ready]);
 
   useEffect(() => {
     if (engineRef.current) engineRef.current.setOptions({ showAreas, showEdges, spin });
@@ -128,7 +141,7 @@ export function NeuralMap({ backgroundMode = false, activeNodes, theme, url = '/
       className="neural-root"
       style={{
         position: 'relative', width: '100%', height: '100%', overflow: 'hidden',
-        background: backgroundMode ? 'transparent' : 'var(--color-bg, var(--neu-bg))',
+        background: backgroundMode ? 'transparent' : 'var(--bg)',
       }}
     >
       <canvas
@@ -136,25 +149,47 @@ export function NeuralMap({ backgroundMode = false, activeNodes, theme, url = '/
         style={{
           width: '100%', height: '100%', display: 'block',
           // sem filter: blur() — um blur de tela cheia recompõe a cada frame
-          opacity: backgroundMode ? 0.5 : 1,
+          opacity: backgroundMode ? 0.5 : ready ? 1 : 0,
+          transition: 'opacity var(--dur-3) var(--ease)',
           pointerEvents: backgroundMode ? 'none' : 'auto',
         }}
       />
 
+      {!backgroundMode && !ready && loadError && (
+        <div className="neural-loading" style={{ pointerEvents: 'auto' }}>
+          <EmptyState icon={<CloudOff />} title="Não foi possível carregar o grafo"
+            text="Verifique se a API está rodando. O mapa tenta de novo quando a memória mudar ou a página for reaberta." />
+        </div>
+      )}
+
+      {!backgroundMode && !ready && !loadError && (
+        <div className="neural-loading" aria-busy="true">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-3)', fontSize: 12.5 }}>
+            <span className="spinner" />
+            Carregando grafo…
+          </div>
+        </div>
+      )}
+
       {!backgroundMode && (
-        <div className="neural-hud-controls neu-raised">
-          <input
-            className="neu-input neural-search"
-            placeholder="BUSCAR NÓ..."
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-          />
-          <button className={`neu-chip ${showAreas ? 'is-on' : ''}`} onClick={() => setShowAreas(!showAreas)}>ZONAS</button>
-          <button className={`neu-chip ${showEdges ? 'is-on' : ''}`} onClick={() => setShowEdges(!showEdges)}>ARESTAS</button>
-          <button className={`neu-chip ${spin ? 'is-on' : ''}`} onClick={() => setSpin(!spin)}>ROTAÇÃO</button>
-          <button className="neu-chip" onClick={handleRealign}>REALINHAR</button>
-          <button className="neu-chip mobile-only-btn" onClick={() => setShowFileExplorer(!showFileExplorer)}>
-            {showFileExplorer ? 'FECHAR' : 'ARQUIVOS'}
+        <div className="neural-hud-controls floating" role="toolbar" aria-label="Controles do mapa">
+          <label className="neural-search-wrap">
+            <Search />
+            <span className="sr-only">Buscar nó</span>
+            <input
+              className="input neural-search"
+              placeholder="Buscar nó…"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+            />
+          </label>
+          <span className="neural-divider" />
+          <button className={`chip ${showAreas ? 'is-on' : ''}`} aria-pressed={showAreas} onClick={() => setShowAreas(!showAreas)} title="Zonas"><Layers /><span className="chip-label">Zonas</span></button>
+          <button className={`chip ${showEdges ? 'is-on' : ''}`} aria-pressed={showEdges} onClick={() => setShowEdges(!showEdges)} title="Arestas"><Spline /><span className="chip-label">Arestas</span></button>
+          <button className={`chip ${spin ? 'is-on' : ''}`} aria-pressed={spin} onClick={() => setSpin(!spin)} title="Rotação"><RotateCw /><span className="chip-label">Rotação</span></button>
+          <button className="chip" onClick={handleRealign} title="Recentralizar a câmera"><LocateFixed /><span className="chip-label">Realinhar</span></button>
+          <button className="chip mobile-only-btn" onClick={() => setShowFileExplorer(!showFileExplorer)}>
+            <FolderTree />{showFileExplorer ? 'Fechar' : 'Arquivos'}
           </button>
         </div>
       )}
@@ -171,26 +206,28 @@ export function NeuralMap({ backgroundMode = false, activeNodes, theme, url = '/
       )}
 
       {!backgroundMode && selectedNode && (
-        <div className="node-detail-panel neu-raised">
+        <div className="node-detail-panel floating" key={selectedNode.id}>
           <button
-            className="neu-close"
+            className="btn btn-ghost btn-icon btn-sm node-close"
             onClick={() => { setSelectedNode(null); engineRef.current?.selectNode(null); }}
             aria-label="Fechar"
-          >✕</button>
-          <h2 className="neu-title">{selectedNode.label}</h2>
+          ><X /></button>
+          <div className="eyebrow">Nó selecionado</div>
+          <h2 className="node-title">{selectedNode.label}</h2>
 
-          <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
-            <span className="neu-tag" style={{ color: selectedNode.c }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <span className="badge">
+              <span className="dot" style={{ color: selectedNode.c }} />
               {(selectedNode.file_type || '?').toUpperCase()}
             </span>
-            <span className="neu-tag">{selectedNode.lobe.n}</span>
-            {selectedNode.god && <span className="neu-tag is-gold">GOD NODE</span>}
+            <span className="badge badge-neutral">{selectedNode.lobe.n}</span>
+            {selectedNode.god && <span className="badge badge-warning">God node</span>}
           </div>
 
-          <dl className="neu-kv">
-            <div><dt>ORIGEM</dt><dd>{selectedNode.source_file || '—'}</dd></div>
-            <div><dt>GRAU</dt><dd>{selectedNode.deg} conexões</dd></div>
-            <div><dt>ID</dt><dd>{selectedNode.id}</dd></div>
+          <dl className="kv">
+            <div><dt>Origem</dt><dd className="mono" style={{ fontSize: 11.5 }}>{selectedNode.source_file || '—'}</dd></div>
+            <div><dt>Grau</dt><dd>{selectedNode.deg} conexões</dd></div>
+            <div><dt>ID</dt><dd className="mono" style={{ fontSize: 11.5, color: 'var(--text-2)' }}>{selectedNode.id}</dd></div>
           </dl>
         </div>
       )}

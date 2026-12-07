@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useDesktopIntegration } from '../hooks/useDesktopIntegration';
 import { useVoiceCall } from '../hooks/useVoiceCall';
 import { useWakeWord } from '../hooks/useWakeWord';
+import { Ear, EarOff, Mic, PhoneOff } from 'lucide-react';
 
 /**
  * HUD circular no estilo do painel do J.A.R.V.I.S.: anéis concêntricos,
@@ -58,7 +59,7 @@ const JarvisHUD = ({ falando }: { falando: boolean }) => {
     // redondo em qualquer largura.
     <div style={{
       position: 'relative', width: '100%', maxWidth: 168, aspectRatio: '1',
-      color: 'hsl(190 90% 60%)',
+      color: 'var(--accent)',
     }}>
       <style>{`
         @keyframes jhud-cw  { to { transform: rotate(360deg) } }
@@ -74,12 +75,12 @@ const JarvisHUD = ({ falando }: { falando: boolean }) => {
       `}</style>
 
       <svg viewBox="0 0 240 240" width="100%" height="100%"
-           style={{ display: 'block', filter: 'drop-shadow(0 0 6px hsl(190 90% 55% / .55))' }}>
+           style={{ display: 'block', filter: 'drop-shadow(0 0 5px color-mix(in srgb, currentColor 35%, transparent))' }}>
         <defs>
           <radialGradient id="jhud-core">
-            <stop offset="0%"   stopColor="hsl(190 100% 85%)" stopOpacity=".95" />
-            <stop offset="55%"  stopColor="hsl(195 95% 55%)"  stopOpacity=".55" />
-            <stop offset="100%" stopColor="hsl(200 90% 45%)"  stopOpacity="0" />
+            <stop offset="0%"   stopColor="currentColor" stopOpacity=".95" />
+            <stop offset="55%"  stopColor="currentColor" stopOpacity=".55" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
           </radialGradient>
         </defs>
 
@@ -167,102 +168,53 @@ export const VoiceButton: React.FC = () => {
 
   return (
     <>
-      {/* Voice Controls floating on bottom right */}
-      <div style={{
-        position: 'fixed',
-        bottom: 90,
-        right: 24,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 12,
-        zIndex: 50
-      }}>
-        {/* Wake Word Toggle */}
+      {/* Controles de voz flutuando no canto inferior direito. */}
+      <div className="voice-fab">
         <button
           onClick={toggleWakeWord}
-          className="neu-btn"
-          style={{
-            padding: 12,
-            borderRadius: '50%',
-            background: wakeWordActive ? 'var(--neu-surface)' : 'var(--neu-surface)',
-            color: wakeWordActive ? 'hsl(var(--neon-green))' : 'var(--ink-3)',
-            boxShadow: wakeWordActive ? 'var(--neu-in-sm)' : 'var(--neu-sm)',
-          }}
-          title={wakeWordActive ? "Wake word active (Listening for 'Jarvis')" : "Enable wake word"}
+          className={`voice-btn voice-btn-sm ${wakeWordActive ? 'is-on' : ''}`}
+          aria-pressed={wakeWordActive}
+          aria-label={wakeWordActive ? 'Desativar palavra de ativação' : 'Ativar palavra de ativação'}
+          title={wakeWordActive ? "Ouvindo por 'Jarvis' — clique para desativar" : "Ativar palavra de ativação ('Jarvis')"}
         >
-          {wakeWordActive ? (
-            <svg style={{width: 24, height: 24}} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
-          ) : (
-            <svg style={{width: 24, height: 24}} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" /></svg>
-          )}
+          {wakeWordActive ? <Ear /> : <EarOff />}
         </button>
 
-        {/* Main Call Button */}
         <button
           onClick={() => voiceState === 'idle' ? startCall() : endCall()}
-          className="neu-btn"
-          style={{
-            padding: 16,
-            borderRadius: '50%',
-            background: voiceState === 'idle' ? 'linear-gradient(145deg, var(--accent-soft), var(--accent))' : 'hsl(var(--neon-red))',
-            color: 'white',
-            boxShadow: voiceState === 'idle' ? 'var(--neu-sm), 0 6px 16px var(--accent-glow)' : 'var(--neu-in-sm)',
-            border: 'none'
-          }}
+          className={`voice-btn voice-btn-lg ${voiceState !== 'idle' ? 'is-live' : ''}`}
+          aria-label={voiceState === 'idle' ? 'Iniciar chamada de voz' : 'Encerrar chamada de voz'}
+          title={voiceState === 'idle' ? 'Falar com o Jarvis' : 'Encerrar chamada'}
         >
-          {voiceState === 'idle' ? (
-            <svg style={{width: 32, height: 32}} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" /></svg>
-          ) : (
-             <svg style={{width: 32, height: 32}} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" /></svg>
-          )}
+          {voiceState === 'idle' ? <Mic /> : <PhoneOff />}
         </button>
       </div>
 
-      {/* Full screen modal for active call */}
       {showModal && (
-        // ANCORADO NA COLUNA LATERAL, não em tela cheia.
-        //
-        // Era `position:fixed; inset:0` com backdrop escuro e blur: durante a
-        // chamada o chat sumia inteiro. Isso quebra o caso de uso principal —
-        // pedir por voz que ele pesquise ou abra algo e ACOMPANHAR o resultado
-        // aparecendo no chat. O painel escondia justamente o que a conversa
-        // produzia.
-        //
-        // Agora ele ocupa o espaço vazio da barra lateral, abaixo das abas, e o
-        // conteúdo continua inteiro à direita. Sem backdrop, sem blur: nada a
-        // obscurecer, porque nada está sendo coberto.
-        //
-        // O posicionamento mora em `.voice-dock` (industry.css) e não aqui
-        // porque depende do breakpoint: no desktop é a coluna de 240px; no
-        // mobile, onde essa coluna não existe, vira uma faixa acima da navegação
-        // inferior.
+        // ANCORADO NA COLUNA LATERAL, não em tela cheia: durante a chamada o
+        // chat continua visível para acompanhar o que a conversa produz. O
+        // posicionamento mora em `.voice-dock` (styles/theme.css) porque muda
+        // com o breakpoint (coluna da sidebar no desktop, faixa no mobile).
         <div className="voice-dock">
-          <div className="neu-flat" style={{
-            padding: 20, display: 'flex', flexDirection: 'column',
-            alignItems: 'center', gap: 12, width: '100%', background: 'var(--neu-bg)'
-          }}>
-            <h2 style={{ fontSize: 20, fontWeight: 500, color: 'var(--ink)' }}>
-              {voiceState === 'connecting' && 'Conectando...'}
-              {voiceState === 'listening' && 'Ouvindo...'}
-              {voiceState === 'speaking' && 'Jarvis Falando'}
-            </h2>
-            
-            {/* O MESMO HUD nos três estados, mudando só o ritmo. Antes eram dois
-                desenhos diferentes (bolinhas girando ao falar, círculos
-                concêntricos ao ouvir), e a troca brusca entre eles chamava mais
-                atenção que o próprio estado. Um objeto que acelera e desacelera
-                lê como uma máquina ligada; dois objetos que se substituem leem
-                como um glitch. O rótulo acima já diz o estado por escrito. */}
+          <div className="voice-panel floating">
+            <div className="voice-state" aria-live="polite">
+              {voiceState === 'connecting'
+                ? <span className="spinner" style={{ color: 'var(--text-3)' }} />
+                : <span className="dot dot-live" style={{ color: voiceState === 'speaking' ? 'var(--accent)' : 'var(--success)' }} />}
+              {voiceState === 'connecting' && 'Conectando…'}
+              {voiceState === 'listening' && 'Ouvindo…'}
+              {voiceState === 'speaking' && 'Jarvis falando'}
+            </div>
+
+            {/* O MESMO HUD nos três estados, mudando só o ritmo: um objeto que
+                acelera e desacelera lê como máquina ligada; dois que se
+                substituem leem como glitch. */}
             <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <JarvisHUD falando={voiceState === 'speaking'} />
             </div>
 
-            <button 
-              onClick={endCall}
-              className="neu-btn"
-              style={{ marginTop: 16, color: 'hsl(var(--neon-red))' }}
-            >
-              Encerrar
+            <button onClick={endCall} className="btn btn-sm btn-danger btn-block">
+              <PhoneOff /> Encerrar
             </button>
           </div>
         </div>
