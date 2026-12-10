@@ -58,6 +58,12 @@ dpkg-reconfigure -plow unattended-upgrades
 # firewall: só SSH (o firewall do hPanel também fica só com a 22)
 ufw default deny incoming && ufw default allow outgoing
 ufw allow 22/tcp && ufw --force enable
+
+# swap de 4 GB: a VPS vem sem swap, e o primeiro build (pip + npm + postgres)
+# pode estourar a RAM e levar OOM-kill em vez de só ficar lento
+fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+echo 'vm.swappiness=10' > /etc/sysctl.d/99-swappiness.conf && sysctl -p /etc/sysctl.d/99-swappiness.conf
 docker compose version
 ```
 
@@ -101,7 +107,7 @@ nano .env.prod
 
 Preencher: `POSTGRES_PASSWORD` (gere com o comando do próprio arquivo),
 `GEMINI_API_KEY`, `TAVILY_API_KEY`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`,
-`CF_ACCESS_EMAIL` (os **dois** e-mails da policy, separados por vírgula). O
+`CF_ACCESS_EMAILS` (plural; os **dois** e-mails da policy, separados por vírgula). O
 `CLOUDFLARE_TUNNEL_TOKEN` entra no passo 5.
 
 Os três `CF_ACCESS_*` são os mesmos de hoje (mesma aplicação Access "ia").

@@ -106,9 +106,14 @@ services:
     restart: "no"
     logging: *logging
     user: "0:0"
-    command: ["sh", "-c", "mkdir -p /data/lancedb && chown -R 10001:10001 /data"]
+    command: ["sh", "-c", "mkdir -p /data/lancedb && chown -R 10001:10001 /data /mcp"]
     volumes:
       - jarvisdata:/data
+      # /app/mcp: a api faz `mkdir` dele no boot (apps/api/deps.py) e o executor
+      # grava ali os MCPs criados pelo agente. Na imagem /app é de root e o
+      # diretório não existe: sem este volume o chat morre com
+      # "PermissionError: [Errno 13] Permission denied: '/app/mcp'".
+      - jarvismcp:/mcp
 
   # ------------------------------------------------------------------------- #
   # migrate — `alembic upgrade head` uma vez, antes de api e orchestrator.
@@ -143,6 +148,7 @@ services:
     # --reload, com --proxy-headers). Sem `ports:`: só o web-prod a alcança.
     volumes:
       - jarvisdata:/app/data
+      - jarvismcp:/app/mcp
     depends_on:
       postgres:
         condition: service_healthy
@@ -167,6 +173,7 @@ services:
       # Mesmo volume da api: o scheduler (backup, knowledge, skills) e a memória
       # leem e escrevem os mesmos arquivos que a api.
       - jarvisdata:/app/data
+      - jarvismcp:/app/mcp
     depends_on:
       postgres:
         condition: service_healthy
@@ -237,3 +244,4 @@ volumes:
   pgdata:
   redisdata:
   jarvisdata:
+  jarvismcp:
