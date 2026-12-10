@@ -43,8 +43,11 @@ dependencies = [
     "google-genai>=2.16.0",
     "faster-whisper>=1.2.1",
     "edge-tts>=7.2.8",
-    "webrtcvad>=2.0.10",
+    "webrtcvad-wheels>=2.0.14",  # mesmo módulo `webrtcvad`, com wheel pronta (sem compilador C no Windows)
     "pydub>=0.25.1",
+    # Visão da chamada de voz (packages/voice/vision.py): YuNet + SFace para
+    # achar e reconhecer o rosto do dono. `headless` = sem libGL/GUI no container.
+    "opencv-python-headless>=4.10",
     # `save_modified_image` (packages/agents/tools/executor.py) faz
     # `from PIL import Image, ImageEnhance`. Estava sem declaração: o import mora
     # dentro de um try/except que devolve {"error": ...}, então a tool respondia

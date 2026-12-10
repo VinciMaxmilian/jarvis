@@ -33,7 +33,12 @@ add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 # O app não usa nenhuma dessas APIs (verificado: não há getUserMedia,
 # SpeechRecognition nem geolocation em apps/web/src/). Desligar por padrão é de
 # graça e limita o estrago de um script de terceiro injetado.
-add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+#
+# EXCEÇÃO: microfone e câmera liberados só para a própria origem (`self`). A
+# chamada de voz, a palavra de ativação e a visão pela webcam usam getUserMedia;
+# com `microphone=()` o navegador recusava sem nem perguntar ao dono. Iframes e
+# origens de terceiros continuam bloqueados.
+add_header Permissions-Policy "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()" always;
 
 # Isola o browsing context de janelas abertas por/para outra origem.
 add_header Cross-Origin-Opener-Policy "same-origin" always;

@@ -253,7 +253,7 @@ button { cursor: pointer; }
     gap: var(--space-4);
     min-height: var(--header-h);
     padding: 0 var(--space-6);
-    border-bottom: 1px solid var(--border);
+    border-bottom: 0;
     background: color-mix(in srgb, var(--bg) 82%, transparent);
     backdrop-filter: saturate(1.4) blur(8px);
     position: relative;
@@ -945,7 +945,7 @@ button { cursor: pointer; }
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--border);
+  border-right: 0;
   background: var(--bg);
 }
 .app-main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; position: relative; background: var(--bg); }
@@ -971,7 +971,7 @@ button { cursor: pointer; }
   .mobile-topbar {
     display: flex; align-items: center; justify-content: space-between;
     height: 52px; padding: 0 var(--space-4);
-    border-bottom: 1px solid var(--border);
+    border-bottom: 0;
     background: var(--bg);
     flex-shrink: 0;
   }
@@ -1136,3 +1136,57 @@ button { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .chat-backdrop.is-thinking::after { animation: none; }
 }
+
+/* ================================================================
+   Câmera da chamada de voz + caixas de visão (VisionOverlay.tsx)
+   ================================================================ */
+.voice-camera {
+  position: relative; width: 100%;
+  border-radius: var(--radius-md); overflow: hidden;
+  background: #000;
+  box-shadow: 0 0 0 1px color-mix(in srgb, #38bdf8 35%, transparent), 0 0 18px -6px #38bdf8;
+}
+/* Espelhada: o dono se vê como num espelho. As caixas compensam o X. */
+.voice-camera-preview { display: block; width: 100%; height: auto; transform: scaleX(-1); }
+.voice-actions { display: flex; gap: var(--space-2); width: 100%; }
+.voice-actions .btn { flex: 1; }
+
+.vision-overlay { position: absolute; inset: 0; pointer-events: none; }
+.vision-box {
+  --vb: #38bdf8;
+  position: absolute;
+  border: 1px solid color-mix(in srgb, var(--vb) 55%, transparent);
+  box-shadow: 0 0 10px -2px var(--vb), inset 0 0 12px -6px var(--vb);
+  transition: left .45s ease, top .45s ease, width .45s ease, height .45s ease,
+              border-color .3s ease, box-shadow .3s ease;
+  animation: vb-in .35s ease both;
+}
+.vision-objeto { --vb: #7dd3fc; border-width: 1px; box-shadow: 0 0 6px -2px var(--vb); }
+.vision-dono   { --vb: #22c55e; }
+.vb-c { position: absolute; width: 10px; height: 10px; border: 2px solid var(--vb); }
+.vb-tl { left: -2px; top: -2px; border-right: 0; border-bottom: 0; }
+.vb-tr { right: -2px; top: -2px; border-left: 0; border-bottom: 0; }
+.vb-bl { left: -2px; bottom: -2px; border-right: 0; border-top: 0; }
+.vb-br { right: -2px; bottom: -2px; border-left: 0; border-top: 0; }
+.vision-box.is-scanning { animation: vb-in .35s ease both, vb-pulse 1s ease-in-out infinite; }
+.vision-label {
+  position: absolute; left: -1px; top: -18px;
+  padding: 1px 6px; font-size: 10px; line-height: 15px; font-weight: 600;
+  letter-spacing: .04em; text-transform: uppercase; white-space: nowrap;
+  color: #04121c; background: var(--vb);
+}
+.vision-dono .vision-label { color: #031b0c; }
+.vision-scanline {
+  position: absolute; left: 0; right: 0; height: 2px;
+  background: linear-gradient(90deg, transparent, #38bdf8, transparent);
+  box-shadow: 0 0 10px #38bdf8;
+  animation: vb-scan 1.6s linear infinite;
+}
+@keyframes vb-in { from { opacity: 0; transform: scale(1.08); } to { opacity: 1; transform: none; } }
+@keyframes vb-pulse { 50% { border-color: transparent; } }
+@keyframes vb-scan { from { top: 0; } to { top: 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  .vision-box, .vision-box.is-scanning, .vision-scanline { animation: none; }
+  .vision-box { transition: none; }
+}
+.voice-owner-status { width: 100%; font-size: var(--text-xs); color: var(--text-3); text-align: center; }

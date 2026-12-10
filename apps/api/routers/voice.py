@@ -1,59 +1,84 @@
+from __future__ import annotations
+
 import asyncio
 import base64
 import contextlib
 import json
-import logging
-import io
+import time
+from functools import lru_cache
+from typing import TYPE_CHECKING
 from uuid import uuid4
-from typing import Any
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends
+import structlog
 import webrtcvad
-from faster_whisper import WhisperModel
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from pydub import AudioSegment
 
 from apps.api.deps import get_voice_ai
-from packages.shared.settings import get_settings, Settings
+from packages.shared.settings import Settings, get_settings
 from packages.voice import fillers
 from packages.voice.sentences import SentenceBuffer
 from packages.voice.speaker import Locutor
 from packages.voice.tts import make_tts
 
-logger = logging.getLogger("jarvis.voice")
+if TYPE_CHECKING:
+    from faster_whisper import WhisperModel
+
+# structlog, como o resto da API: o `logging` padrão não aceita kwargs e o
+# `logger.info("voice.filler", tool=..., frase=...)` abaixo levantava TypeError.
+logger = structlog.get_logger("jarvis.voice")
 router = APIRouter()
 
-# Initialize whisper model once. "tiny" or "base" is good for speed vs accuracy.
-# Note: In a production app, this should be initialized at startup.
-try:
-    logger.info("Loading Whisper model (tiny)...")
-    # "base" e não "tiny": o `tiny` transcrevia mal demais em português — num
-    # teste real ele produziu "o que é baba do youtube premium 4" para uma
-    # pergunta sobre o YouTube Premium, e o agente foi buscar exatamente isso na
-    # web. Erro de STT não degrada elegantemente: ele vira uma pergunta DIFERENTE,
-    # respondida com confiança. `base` custa mais CPU por fala (a transcrição
-    # roda uma vez por turno, não em streaming) e é o próximo degrau sensato num
-    # i5-3470 — `small` já pesaria demais nesta máquina.
-    whisper_model = WhisperModel("base", device="cpu", compute_type="int8")
-except Exception as e:
-    logger.error(f"Failed to load Whisper model: {e}")
-    whisper_model = None
+#: "base" e não "tiny": o `tiny` transcrevia mal demais em português — num
+#: teste real ele produziu "o que é baba do youtube premium 4" para uma
+#: pergunta sobre o YouTube Premium, e o agente foi buscar exatamente isso na
+#: web. Erro de STT não degrada elegantemente: ele vira uma pergunta DIFERENTE,
+#: respondida com confiança. `base` custa mais CPU por fala (a transcrição
+#: roda uma vez por turno, não em streaming) e é o próximo degrau sensato num
+#: i5-3470 — `small` já pesaria demais nesta máquina.
+WHISPER_MODEL_SIZE = "base"
+
+#: Um quadro da webcam só acompanha a fala se tiver chegado há no máximo isto.
+#: O PWA manda a cada ~2 s; 8 s cobre uma rede lenta sem deixar passar cena velha.
+QUADRO_VALIDADE_S = 8.0
+#: Teto do data URL de um quadro (JPEG 640 px em qualidade 0.7 fica em ~60 KB).
+QUADRO_MAX_BYTES = 1_500_000
+#: Intervalo mínimo entre detecções de objetos no Gemini (custo de API).
+VISAO_OBJETOS_S = 6.0
+
+
+@lru_cache(maxsize=1)
+def _carregar_whisper() -> WhisperModel | None:
+    """Carrega o Whisper uma vez, na primeira chamada de voz.
+
+    Antes o modelo carregava no import do módulo: a API inteira demorava para
+    subir (e os testes também) mesmo para quem nunca usa voz. `None` se falhar —
+    o cache guarda a falha, e o endpoint recusa a chamada com motivo claro.
+    """
+    try:
+        from faster_whisper import WhisperModel
+
+        logger.info("voice.whisper.loading", model=WHISPER_MODEL_SIZE)
+        return WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
+    except Exception:
+        logger.exception("voice.whisper.load_failed", model=WHISPER_MODEL_SIZE)
+        return None
 
 
 def pcm16_to_audio_segment(pcm_data: bytes, sample_rate: int = 16000) -> AudioSegment:
     """Converts raw PCM16 bytes into a Pydub AudioSegment."""
-    return AudioSegment(
-        data=pcm_data,
-        sample_width=2,
-        frame_rate=sample_rate,
-        channels=1
-    )
+    return AudioSegment(data=pcm_data, sample_width=2, frame_rate=sample_rate, channels=1)
 
 
 @router.websocket("/call")
-async def voice_call_endpoint(websocket: WebSocket, settings: Settings = Depends(get_settings)):
+async def voice_call_endpoint(
+    websocket: WebSocket, settings: Settings = Depends(get_settings)
+):
     await websocket.accept()
-    
-    if not whisper_model:
+
+    # Primeira chamada carrega o modelo (segundos de CPU): fora do event loop.
+    whisper_model = await asyncio.to_thread(_carregar_whisper)
+    if whisper_model is None:
         await websocket.close(code=1011, reason="Whisper STT model failed to load")
         return
 
@@ -65,8 +90,16 @@ async def voice_call_endpoint(websocket: WebSocket, settings: Settings = Depends
     tts = make_tts(
         settings.tts_provider,
         gemini_api_key=settings.gemini_api_key,
-        **({"gemini_model": settings.tts_gemini_model} if settings.tts_gemini_model else {}),
-        **({"gemini_voice": settings.tts_gemini_voice} if settings.tts_gemini_voice else {}),
+        **(
+            {"gemini_model": settings.tts_gemini_model}
+            if settings.tts_gemini_model
+            else {}
+        ),
+        **(
+            {"gemini_voice": settings.tts_gemini_voice}
+            if settings.tts_gemini_voice
+            else {}
+        ),
         edge_voice=settings.tts_edge_voice,
     )
 
@@ -87,10 +120,78 @@ async def voice_call_endpoint(websocket: WebSocket, settings: Settings = Depends
     frame_buffer = bytearray()
     silence_frames = 0
     is_speaking = False
-    
+
     # We use a lock to ensure we don't process multiple TTS streams simultaneously
     processing_lock = asyncio.Lock()
-    
+
+    # Último quadro da webcam (data URL JPEG) e quando chegou. O PWA manda um
+    # quadro a cada ~2 s enquanto a câmera está ligada; aqui só se guarda o
+    # mais recente. Ele vai junto da PRÓXIMA fala, e só se for recente: um
+    # quadro de 30 s atrás descreveria uma cena que já não existe, e o modelo
+    # responderia com confiança sobre ela.
+    ultimo_quadro: dict[str, object] = {"data": None, "ts": 0.0}
+
+    # Visão ao vivo (caixas na prévia). Uma análise por vez: se o quadro novo
+    # chega com a anterior ainda rodando, ele é pulado — o próximo vem em 2 s.
+    # Objetos vão ao Gemini só a cada VISAO_OBJETOS_S e recuam em 429; os
+    # rostos são locais e rodam em todo quadro analisado.
+    visao: dict[str, object] = {
+        "task": None,
+        "objetos": [],
+        "objetos_ts": 0.0,
+        "recuo_ate": 0.0,
+    }
+
+    async def analisar_quadro(quadro: str) -> None:
+        from packages.voice import vision
+
+        agora = time.monotonic()
+        buscar_objetos = (
+            bool(settings.gemini_api_key)
+            and agora - float(visao["objetos_ts"]) >= VISAO_OBJETOS_S  # type: ignore[arg-type]
+            and agora >= float(visao["recuo_ate"])  # type: ignore[arg-type]
+        )
+        await websocket.send_json({"type": "vision", "fase": "analisando"})
+
+        async def objetos() -> None:
+            try:
+                visao["objetos"] = await vision.detectar_objetos(
+                    quadro, api_key=settings.gemini_api_key, model=settings.gemini_model
+                )
+                visao["objetos_ts"] = time.monotonic()
+            except Exception as e:  # rede/quota: segue só com rostos
+                status = getattr(getattr(e, "response", None), "status_code", None)
+                if status == 429:
+                    visao["recuo_ate"] = time.monotonic() + 60
+                visao["objetos_ts"] = time.monotonic()
+                logger.warning("voice.vision.objetos_falhou", erro=str(e)[:200])
+
+        tarefa_obj = asyncio.create_task(objetos()) if buscar_objetos else None
+        try:
+            rostos = await vision.analisar_rostos(quadro)
+        except Exception as e:
+            logger.warning("voice.vision.rostos_falhou", erro=str(e)[:200])
+            rostos = []
+        # Rostos saem já, sem esperar o Gemini: a caixa acompanha o dono.
+        await websocket.send_json(
+            {
+                "type": "vision",
+                "fase": "pronto",
+                "itens": [*rostos, *visao["objetos"]],  # type: ignore[misc]
+                "dono_cadastrado": vision.tem_foto_dono(),
+            }
+        )
+        if tarefa_obj:
+            await tarefa_obj
+            await websocket.send_json(
+                {
+                    "type": "vision",
+                    "fase": "pronto",
+                    "itens": [*rostos, *visao["objetos"]],  # type: ignore[misc]
+                    "dono_cadastrado": vision.tem_foto_dono(),
+                }
+            )
+
     async def _falar_preenchimento(tool_name: str) -> None:
         """Fala "deixa eu procurar" se a ferramenta demorar — responder, agir,
         responder de novo.
@@ -123,25 +224,40 @@ async def voice_call_endpoint(websocket: WebSocket, settings: Settings = Depends
             logger.info(f"Processing audio utterance of size {len(audio_data)} bytes...")
             try:
                 # 1. Speech to Text (Faster Whisper)
-                # Convert PCM to WAV for whisper
-                segment = pcm16_to_audio_segment(audio_data, 16000)
-                wav_io = io.BytesIO()
-                segment.export(wav_io, format="wav")
-                wav_io.seek(0)
-                
+                # PCM16 mono 16 kHz -> float32 em [-1, 1], o formato que o
+                # faster-whisper aceita direto. NÃO passar por WAV/arquivo: aí
+                # ele decodifica com PyAV, e o PyAV 19 removeu o argumento
+                # `metadata_errors` que o faster-whisper 1.2.1 usa — toda fala
+                # caía em TypeError e o Jarvis ouvia sem nunca responder.
+                import numpy as np
+
+                amostras = (
+                    np.frombuffer(audio_data, dtype=np.int16).astype(np.float32) / 32768.0
+                )
+
                 # Transcribe
-                segments, _ = whisper_model.transcribe(wav_io, beam_size=1, language="pt")
-                text = "".join(s.text for s in segments).strip()
-                
+                # Transcrição é CPU pura e síncrona (os segmentos são gerador
+                # preguiçoso, então o join também conta): numa thread, senão trava
+                # o event loop e com ele o chat e todo o resto da API.
+                def _transcrever() -> str:
+                    segments, _ = whisper_model.transcribe(
+                        amostras, beam_size=1, language="pt"
+                    )
+                    return "".join(s.text for s in segments).strip()
+
+                text = await asyncio.to_thread(_transcrever)
+
                 if not text:
                     logger.info("Whisper returned empty text.")
                     return
 
                 logger.info(f"STT Output: {text}")
-                
+
                 # Notify frontend of what we heard
-                await websocket.send_json({"type": "text", "text": f"\n**Você:** {text}\n"})
-                
+                await websocket.send_json(
+                    {"type": "text", "text": f"\n**Você:** {text}\n"}
+                )
+
                 # 2. O JARVIS DE VERDADE.
                 #
                 # Até esta versão, aqui havia uma chamada crua ao LM Studio com
@@ -172,7 +288,19 @@ async def voice_call_endpoint(websocket: WebSocket, settings: Settings = Depends
                 async with get_session_factory()() as session:
                     chief = await get_voice_ai(session)
 
-                    async for chunk in chief.respond(text, conv_id):
+                    quadro = ultimo_quadro["data"]
+                    idade = time.monotonic() - float(ultimo_quadro["ts"])  # type: ignore[arg-type]
+                    imagens = (
+                        [str(quadro)]
+                        if quadro and idade <= QUADRO_VALIDADE_S
+                        else None
+                    )
+                    if imagens:
+                        logger.info(
+                            "voice.camera.quadro_anexado", idade_s=round(idade, 1)
+                        )
+
+                    async for chunk in chief.respond(text, conv_id, images=imagens):
                         if chunk.type == "text" and chunk.text:
                             # Chegou texto: a ferramenta (se havia) já respondeu.
                             # Cancelar o preenchimento pendente — falar "deixa eu
@@ -188,7 +316,7 @@ async def voice_call_endpoint(websocket: WebSocket, settings: Settings = Depends
                                 locutor.dizer(frase)
 
                         elif chunk.type == "tool_call" and chunk.tool_call:
-                            logger.info("voice.tool_call: %s", chunk.tool_call.name)
+                            logger.info("voice.tool_call", tool=chunk.tool_call.name)
                             # O que estiver pendente no buffer vai para o áudio
                             # ANTES do preenchimento, senão a ordem inverte.
                             for frase in buffer.flush():
@@ -200,7 +328,7 @@ async def voice_call_endpoint(websocket: WebSocket, settings: Settings = Depends
                             )
 
                         elif chunk.type == "error" and chunk.error:
-                            logger.error("voice.chief.error: %s", chunk.error)
+                            logger.error("voice.chief.error", error=chunk.error)
                             await websocket.send_json(
                                 {"type": "error", "error": chunk.error}
                             )
@@ -219,7 +347,7 @@ async def voice_call_endpoint(websocket: WebSocket, settings: Settings = Depends
                 await websocket.send_json({"type": "text", "text": "\n"})
                 await locutor.drenar()
                 logger.info("TTS transmission complete.")
-                
+
             except Exception as e:
                 logger.error(f"Error processing speech/TTS: {e}", exc_info=True)
 
@@ -227,25 +355,25 @@ async def voice_call_endpoint(websocket: WebSocket, settings: Settings = Depends
         while True:
             data = await websocket.receive_text()
             payload = json.loads(data)
-            
+
             if payload.get("type") == "realtime_input" and "media_chunks" in payload:
                 for chunk in payload["media_chunks"]:
                     b64_data = chunk.get("data")
                     if b64_data:
                         decoded_audio = base64.b64decode(b64_data)
                         frame_buffer.extend(decoded_audio)
-                        
+
                         # Process 30ms frames (16000Hz * 2 bytes * 0.03 = 960 bytes)
                         frame_size = 960
                         while len(frame_buffer) >= frame_size:
                             frame = bytes(frame_buffer[:frame_size])
                             frame_buffer = frame_buffer[frame_size:]
-                            
+
                             try:
                                 is_speech = vad.is_speech(frame, 16000)
-                            except Exception as e:
+                            except Exception:
                                 is_speech = False
-                                
+
                             if is_speech:
                                 silence_frames = 0
                                 is_speaking = True
@@ -254,41 +382,85 @@ async def voice_call_endpoint(websocket: WebSocket, settings: Settings = Depends
                                 if is_speaking:
                                     silence_frames += 1
                                     utterance_buffer.extend(frame)
-                                    
+
                                     # ~1.2 seconds of silence = 40 frames of 30ms
                                     if silence_frames > 40:
                                         is_speaking = False
                                         silence_frames = 0
                                         # Only process if we have at least 0.5s of audio (16000 bytes)
-                                        if len(utterance_buffer) > 16000: 
+                                        if len(utterance_buffer) > 16000:
                                             audio_to_process = bytes(utterance_buffer)
-                                            asyncio.create_task(process_user_speech(audio_to_process))
-                                            
+                                            asyncio.create_task(
+                                                process_user_speech(audio_to_process)
+                                            )
+
                                         utterance_buffer.clear()
-                                        
+
+            elif payload.get("type") == "video_frame":
+                # Quadro da webcam. Só data URL de imagem e com teto de tamanho:
+                # o que entra aqui vai para o modelo como imagem, e um payload
+                # arbitrário viraria custo de token (ou erro do provider) a cada
+                # fala.
+                quadro = payload.get("data")
+                if (
+                    isinstance(quadro, str)
+                    and quadro.startswith("data:image/")
+                    and len(quadro) <= QUADRO_MAX_BYTES
+                ):
+                    ultimo_quadro["data"] = quadro
+                    ultimo_quadro["ts"] = time.monotonic()
+                    anterior = visao["task"]
+                    if anterior is None or anterior.done():  # type: ignore[attr-defined]
+                        visao["task"] = asyncio.create_task(analisar_quadro(quadro))
+
+            elif payload.get("type") == "owner_photo":
+                # Foto de referência do dono ("sou eu"). Mesmo filtro do quadro.
+                from packages.voice import vision
+
+                foto = payload.get("data")
+                ok = False
+                if (
+                    isinstance(foto, str)
+                    and foto.startswith("data:image/")
+                    and len(foto) <= QUADRO_MAX_BYTES
+                ):
+                    try:
+                        ok = await vision.salvar_foto_dono(foto)
+                    except Exception as e:
+                        logger.warning("voice.vision.foto_dono_falhou", erro=str(e)[:200])
+                await websocket.send_json(
+                    {
+                        "type": "owner_photo_result",
+                        "ok": ok,
+                        "total": vision.total_fotos_dono(),
+                    }
+                )
+
+            elif payload.get("type") == "video_off":
+                # Câmera desligada: esquecer o último quadro na hora, para a
+                # próxima fala não levar uma imagem que o dono já desligou.
+                ultimo_quadro["data"] = None
+                ultimo_quadro["ts"] = 0.0
+
             elif payload.get("type") == "client_content":
-                # Handle text messages coming from the UI just like voice
-                turns = payload.get("turns", [])
-                for turn in turns:
-                    if hasattr(turn, "parts") and turn.parts:
-                        for part in turn.parts:
-                            if hasattr(part, "text") and part.text:
-                                asyncio.create_task(process_user_speech(b"")) # we need a text overload or just log it
-                                # To keep it simple, we ignore text input during voice calls, 
-                                # since the voice UI expects only voice.
-                pass
-                
+                # Texto durante a chamada de voz é ignorado de propósito: a UI de
+                # voz só fala. O código antigo disparava `process_user_speech(b"")`
+                # (transcrever áudio vazio) e nunca rodava, porque `turns` vem como
+                # dict do JSON e o `hasattr(turn, "parts")` era sempre falso.
+                logger.info("Voice call: mensagem de texto ignorada durante a chamada.")
+
     except WebSocketDisconnect:
         logger.info("Websocket disconnected cleanly.")
     except Exception as e:
         logger.error(f"Voice call error: {e}", exc_info=True)
-        try:
+        with contextlib.suppress(Exception):
             await websocket.close(code=1011, reason="Internal error")
-        except Exception:
-            pass
     finally:
         # O locutor é uma tarefa de fundo com fila própria: sem isto ela ficaria
         # viva depois que o dono desligar, sintetizando e tentando enviar por um
         # WebSocket fechado. `finally` porque vale para saída limpa e para erro.
         with contextlib.suppress(Exception):
             await locutor.parar()
+        tarefa_visao = visao["task"]
+        if tarefa_visao is not None and not tarefa_visao.done():  # type: ignore[attr-defined]
+            tarefa_visao.cancel()  # type: ignore[attr-defined]
