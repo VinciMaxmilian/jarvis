@@ -31,6 +31,10 @@ export function useVoiceCall() {
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   // Visão: caixas do último quadro analisado (coords 0..1) e se está analisando.
   const [visionItems, setVisionItems] = useState<VisionItem[]>([]);
+  // Imagens que o Jarvis achou (web_search) para mostrar na tela.
+  const [shownImages, setShownImages] = useState<{ urls: string[]; titulo: string } | null>(null);
+  // O WebSocket é montado antes de startCamera existir: ref evita closure velha.
+  const cameraCtlRef = useRef<{ start: () => void; stop: () => void }>({ start: () => {}, stop: () => {} });
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
   const frameTimerRef = useRef<number | null>(null);
   const trackTimerRef = useRef<number | null>(null);
@@ -60,6 +64,7 @@ export function useVoiceCall() {
   const startCamera = useCallback(async () => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (cameraVideoRef.current) return; // já ligada (o Jarvis pode pedir de novo)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
@@ -113,6 +118,8 @@ export function useVoiceCall() {
       alert(`Não foi possível ligar a câmera: ${e?.message || e}`);
     }
   }, [stopCamera]);
+
+  cameraCtlRef.current = { start: () => { void startCamera(); }, stop: stopCamera };
 
   const toggleCamera = useCallback(() => {
     if (cameraStream) stopCamera();
@@ -246,6 +253,12 @@ export function useVoiceCall() {
           playNextAudio();
         } else if (payload.type === 'vision') {
           setVisionItems(Array.isArray(payload.itens) ? payload.itens : []);
+        } else if (payload.type === 'images' && Array.isArray(payload.urls)) {
+          setShownImages({ urls: payload.urls, titulo: String(payload.titulo || '') });
+        } else if (payload.type === 'camera') {
+          // O próprio Jarvis pediu (ferramenta abrir_camera / fechar_camera).
+          if (payload.on) cameraCtlRef.current.start();
+          else cameraCtlRef.current.stop();
         } else if (payload.type === 'call_ended_by_agent') {
           endCall();
         }
@@ -299,5 +312,7 @@ export function useVoiceCall() {
     cameraStream,
     toggleCamera,
     visionItems,
+    shownImages,
+    closeImages: () => setShownImages(null),
   };
 }

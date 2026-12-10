@@ -2,14 +2,14 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useDesktopIntegration } from '../hooks/useDesktopIntegration';
 import { useVoiceCall } from '../hooks/useVoiceCall';
 import { useWakeWord } from '../hooks/useWakeWord';
-import { Ear, EarOff, Mic, PhoneOff, Video, VideoOff } from 'lucide-react';
+import { Ear, EarOff, Mic, PhoneOff, Video, VideoOff, X } from 'lucide-react';
 import { VisionOverlay } from './VisionOverlay';
 import { JarvisOrb } from './JarvisOrb';
 
 export const VoiceButton: React.FC = () => {
   const {
     voiceState, startCall, endCall, cameraStream, toggleCamera,
-    visionItems,
+    visionItems, shownImages, closeImages,
   } = useVoiceCall();
   const previewRef = useRef<HTMLVideoElement | null>(null);
 
@@ -93,20 +93,6 @@ export const VoiceButton: React.FC = () => {
               <JarvisOrb falando={voiceState === 'speaking'} />
             </div>
 
-            {cameraStream && (
-              <div className="voice-camera">
-                <video
-                  ref={previewRef}
-                  className="voice-camera-preview"
-                  autoPlay
-                  muted
-                  playsInline
-                  aria-label="Sua câmera, vista pelo Jarvis"
-                />
-                <VisionOverlay itens={visionItems} />
-              </div>
-            )}
-
             <div className="voice-actions">
               <button
                 onClick={toggleCamera}
@@ -121,6 +107,54 @@ export const VoiceButton: React.FC = () => {
                 <PhoneOff /> Encerrar
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Palco: modal grande para o que o Jarvis vê (câmera) e mostra
+          (imagens da busca). Fora do painel lateral, que é estreito demais
+          para ver alguma coisa. O orbe continua no painel. */}
+      {voiceState !== 'idle' && (cameraStream || shownImages) && (
+        <div className="voice-stage" role="dialog" aria-label="Câmera e imagens do Jarvis">
+          <div className={`voice-stage-body${cameraStream && shownImages ? ' is-split' : ''}`}>
+            {cameraStream && (
+              <div className="voice-stage-pane">
+                <div className="voice-stage-head">
+                  <span>Câmera · o Jarvis está vendo</span>
+                  <button className="btn btn-sm" onClick={toggleCamera} title="Desligar a câmera">
+                    <VideoOff /> Desligar
+                  </button>
+                </div>
+                <div className="voice-camera">
+                  <video
+                    ref={previewRef}
+                    className="voice-camera-preview"
+                    autoPlay
+                    muted
+                    playsInline
+                    aria-label="Sua câmera, vista pelo Jarvis"
+                  />
+                  <VisionOverlay itens={visionItems} />
+                </div>
+              </div>
+            )}
+            {shownImages && (
+              <div className="voice-stage-pane">
+                <div className="voice-stage-head">
+                  <span>{shownImages.titulo || 'Imagens'}</span>
+                  <button className="btn btn-sm" onClick={closeImages} title="Fechar imagens">
+                    <X /> Fechar
+                  </button>
+                </div>
+                <div className="voice-gallery">
+                  {shownImages.urls.map(u => (
+                    <a key={u} href={u} target="_blank" rel="noreferrer noopener">
+                      <img src={u} alt="" loading="lazy" referrerPolicy="no-referrer"
+                           onError={e => { (e.currentTarget.parentElement as HTMLElement).style.display = 'none'; }} />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

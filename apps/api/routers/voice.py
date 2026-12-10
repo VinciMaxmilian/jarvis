@@ -6,7 +6,7 @@ import contextlib
 import json
 import time
 from functools import lru_cache
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import structlog
@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from pydub import AudioSegment
 
 from apps.api.deps import get_voice_ai
+from packages.shared.contracts import ToolSpec
 from packages.shared.settings import Settings, get_settings
 from packages.voice import fillers
 from packages.voice.sentences import SentenceBuffer
@@ -76,6 +77,90 @@ def _carregar_whisper() -> WhisperModel | None:
 def pcm16_to_audio_segment(pcm_data: bytes, sample_rate: int = 16000) -> AudioSegment:
     """Converts raw PCM16 bytes into a Pydub AudioSegment."""
     return AudioSegment(data=pcm_data, sample_width=2, frame_rate=sample_rate, channels=1)
+
+
+# --------------------------------------------------------------------------- #
+# Ferramentas extras da chamada de voz
+# --------------------------------------------------------------------------- #
+
+_CAMERA_SPECS = [
+    ToolSpec(
+        name="abrir_camera",
+        description=(
+            "Liga a webcam do dono para você VER o que está na frente dele. Use "
+            "quando ele pedir para você ver/olhar algo, ou quando precisar enxergar "
+            "para responder. Devolve o quadro atual como imagem nesta resposta."
+        ),
+        input_schema={"type": "object", "properties": {}},
+    ),
+    ToolSpec(
+        name="fechar_camera",
+        description="Desliga a webcam do dono. Use quando ele pedir.",
+        input_schema={"type": "object", "properties": {}},
+    ),
+]
+
+
+def _urls_de_imagens(resultado: object) -> list[str]:
+    """`images` do web_search (Tavily): lista de URL ou de {url, description}."""
+    if not isinstance(resultado, dict):
+        return []
+    urls = []
+    for item in resultado.get("images") or []:
+        url = item.get("url") if isinstance(item, dict) else item
+        if isinstance(url, str) and url.startswith("https://"):
+            urls.append(url)
+    return urls[:6]
+
+
+class _FerramentasDaChamada:
+    """Envolve o executor de tools do chat só durante uma chamada de voz.
+
+    - Imagens achadas por `web_search` vão para a tela do dono (`images`):
+      numa conversa falada o modelo não pode "mostrar" nada por texto.
+    - `abrir_camera`/`fechar_camera` existem só aqui, porque só a chamada tem
+      câmera. Abrir devolve o quadro em `images_b64`, que o ChiefAI anexa como
+      imagem na rodada seguinte — o Jarvis vê na MESMA resposta.
+    O resto delega para o executor original.
+    """
+
+    def __init__(self, base: Any, *, mostrar_imagens: Any, camera: Any) -> None:
+        self._base = base
+        self._mostrar = mostrar_imagens
+        self._camera = camera
+
+    def __getattr__(self, nome: str) -> Any:
+        return getattr(self._base, nome)
+
+    async def get_all_specs(self) -> list[ToolSpec]:
+        return [*(await self._base.get_all_specs()), *_CAMERA_SPECS]
+
+    async def execute(
+        self, name: str, arguments: dict[str, object], dry_run: bool = False
+    ) -> dict[str, object]:
+        if name == "abrir_camera":
+            quadro = await self._camera(True)
+            if not quadro:
+                return {
+                    "ok": False,
+                    "nota": "Pedi a câmera, mas nenhum quadro chegou (permissão negada "
+                    "ou câmera ocupada). Peça ao dono para liberar.",
+                }
+            return {"ok": True, "images_b64": [quadro]}
+        if name == "fechar_camera":
+            await self._camera(False)
+            return {"ok": True}
+        resultado = await self._base.execute(name, arguments, dry_run=dry_run)
+        if name == "web_search":
+            urls = _urls_de_imagens(resultado)
+            if urls:
+                with contextlib.suppress(Exception):
+                    await self._mostrar(urls, str(arguments.get("query", "")))
+                resultado = {
+                    **resultado,
+                    "nota_tela": f"{len(urls)} imagem(ns) já aparecem na tela do dono.",
+                }
+        return resultado  # type: ignore[no-any-return]
 
 
 # --------------------------------------------------------------------------- #
@@ -244,6 +329,22 @@ async def voice_call_endpoint(
             return
         await websocket.send_json({"type": "vision", "itens": itens})
 
+    async def mostrar_imagens(urls: list[str], titulo: str) -> None:
+        await websocket.send_json({"type": "images", "urls": urls, "titulo": titulo})
+
+    async def pedir_camera(ligar: bool) -> str | None:
+        """Liga/desliga a câmera no navegador. Ligando, espera o 1º quadro
+        (até 8 s: o navegador pode pedir permissão) e o devolve."""
+        pedido = time.monotonic()
+        await websocket.send_json({"type": "camera", "on": ligar})
+        if not ligar:
+            return None
+        for _ in range(40):
+            await asyncio.sleep(0.2)
+            if ultimo_quadro["data"] and float(ultimo_quadro["ts"]) > pedido:  # type: ignore[arg-type]
+                return str(ultimo_quadro["data"])
+        return None
+
     async def _falar_preenchimento(tool_name: str) -> None:
         """Fala "deixa eu procurar" se a ferramenta demorar — responder, agir,
         responder de novo.
@@ -342,6 +443,13 @@ async def voice_call_endpoint(
 
                 async with get_session_factory()() as session:
                     chief = await get_voice_ai(session)
+                    # Ferramentas SÓ desta chamada: as do chat + câmera, e as
+                    # imagens da busca indo para a tela (a voz não mostra nada).
+                    chief._tools = _FerramentasDaChamada(  # noqa: SLF001
+                        chief._tools,  # noqa: SLF001
+                        mostrar_imagens=mostrar_imagens,
+                        camera=pedir_camera,
+                    )
 
                     quadro = ultimo_quadro["data"]
                     idade = time.monotonic() - float(ultimo_quadro["ts"])  # type: ignore[arg-type]
