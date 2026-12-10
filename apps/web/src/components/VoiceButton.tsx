@@ -2,14 +2,14 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useDesktopIntegration } from '../hooks/useDesktopIntegration';
 import { useVoiceCall } from '../hooks/useVoiceCall';
 import { useWakeWord } from '../hooks/useWakeWord';
-import { Ear, EarOff, Mic, PhoneOff, Video, VideoOff, X } from 'lucide-react';
+import { Ear, EarOff, ExternalLink, Mic, PhoneOff, Video, VideoOff, X } from 'lucide-react';
 import { VisionOverlay } from './VisionOverlay';
 import { JarvisOrb } from './JarvisOrb';
 
 export const VoiceButton: React.FC = () => {
   const {
     voiceState, startCall, endCall, cameraStream, toggleCamera,
-    visionItems, shownImages, closeImages,
+    visionItems, shownImages, closeImages, pendingLink, closeLink,
   } = useVoiceCall();
   const previewRef = useRef<HTMLVideoElement | null>(null);
 
@@ -113,7 +113,7 @@ export const VoiceButton: React.FC = () => {
       {/* Palco: modal grande para o que o Jarvis vê (câmera) e mostra
           (imagens da busca). Fora do painel lateral, que é estreito demais
           para ver alguma coisa. O orbe continua no painel. */}
-      {voiceState !== 'idle' && (cameraStream || shownImages) && (
+      {voiceState !== 'idle' && (cameraStream || shownImages || pendingLink) && (
         <div className="voice-stage" role="dialog" aria-label="Câmera e imagens do Jarvis">
           <div className={`voice-stage-body${cameraStream && shownImages ? ' is-split' : ''}`}>
             {cameraStream && (
@@ -135,6 +135,20 @@ export const VoiceButton: React.FC = () => {
                   />
                   <VisionOverlay itens={visionItems} />
                 </div>
+              </div>
+            )}
+            {pendingLink && (
+              <div className="voice-stage-pane">
+                <div className="voice-stage-head">
+                  <span>O Jarvis quer abrir um site — o navegador pediu um clique seu</span>
+                  <button className="btn btn-sm" onClick={closeLink} title="Fechar">
+                    <X /> Fechar
+                  </button>
+                </div>
+                <a className="btn btn-primary" href={pendingLink} target="_blank"
+                   rel="noreferrer noopener" onClick={closeLink}>
+                  <ExternalLink /> Abrir {(() => { try { return new URL(pendingLink).hostname; } catch { return pendingLink; } })()}
+                </a>
               </div>
             )}
             {shownImages && (

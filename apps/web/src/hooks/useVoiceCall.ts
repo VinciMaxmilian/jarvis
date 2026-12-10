@@ -33,6 +33,8 @@ export function useVoiceCall() {
   const [visionItems, setVisionItems] = useState<VisionItem[]>([]);
   // Imagens que o Jarvis achou (web_search) para mostrar na tela.
   const [shownImages, setShownImages] = useState<{ urls: string[]; titulo: string } | null>(null);
+  // Site que o Jarvis pediu para abrir e o navegador barrou (pop-up sem clique).
+  const [pendingLink, setPendingLink] = useState<string | null>(null);
   // O WebSocket é montado antes de startCamera existir: ref evita closure velha.
   const cameraCtlRef = useRef<{ start: () => void; stop: () => void }>({ start: () => {}, stop: () => {} });
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -255,6 +257,12 @@ export function useVoiceCall() {
           setVisionItems(Array.isArray(payload.itens) ? payload.itens : []);
         } else if (payload.type === 'images' && Array.isArray(payload.urls)) {
           setShownImages({ urls: payload.urls, titulo: String(payload.titulo || '') });
+        } else if (payload.type === 'open_url' && typeof payload.url === 'string'
+                   && /^https?:\/\//.test(payload.url)) {
+          // Aba nova sem clique do usuário costuma ser barrada como pop-up:
+          // nesse caso o link aparece no palco para um clique.
+          const aba = window.open(payload.url, '_blank', 'noopener,noreferrer');
+          if (!aba) setPendingLink(payload.url);
         } else if (payload.type === 'camera') {
           // O próprio Jarvis pediu (ferramenta abrir_camera / fechar_camera).
           if (payload.on) cameraCtlRef.current.start();
@@ -314,5 +322,7 @@ export function useVoiceCall() {
     visionItems,
     shownImages,
     closeImages: () => setShownImages(null),
+    pendingLink,
+    closeLink: () => setPendingLink(null),
   };
 }

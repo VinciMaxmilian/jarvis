@@ -80,6 +80,80 @@ def pcm16_to_audio_segment(pcm_data: bytes, sample_rate: int = 16000) -> AudioSe
 
 
 # --------------------------------------------------------------------------- #
+# Transcrição pelo Gemini
+# --------------------------------------------------------------------------- #
+
+#: Modelo da transcrição. flash-lite com raciocínio mínimo: ~1 s para uma frase.
+STT_GEMINI_MODELO = "gemini-3.1-flash-lite"
+
+_PROMPT_STT = (
+    "Transcreva exatamente a fala em português do Brasil neste áudio. "
+    "O assistente se chama Jarvis. Responda só com a transcrição, sem aspas "
+    "nem comentários. Se não houver fala inteligível, responda vazio."
+)
+
+
+def _pcm16_para_wav(pcm: bytes, taxa: int = 16000) -> bytes:
+    import io
+    import wave
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(taxa)
+        w.writeframes(pcm)
+    return buf.getvalue()
+
+
+async def _transcrever_gemini(pcm: bytes, api_key: str) -> str | None:
+    """Transcreve com o Gemini; None em qualquer falha (aí entra o Whisper).
+
+    O Whisper `base` na CPU da VPS errava muito em português ("ferrofax" no
+    lugar de uma frase inteira). O Gemini entende bem melhor e, com o
+    flash-lite sem raciocínio, responde em torno de 1 s.
+    """
+    import httpx
+
+    corpo = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {
+                        "inlineData": {
+                            "mimeType": "audio/wav",
+                            "data": base64.b64encode(_pcm16_para_wav(pcm)).decode(),
+                        }
+                    },
+                    {"text": _PROMPT_STT},
+                ],
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0,
+            "thinkingConfig": {"thinkingLevel": "minimal"},
+        },
+    }
+    try:
+        async with httpx.AsyncClient(timeout=5) as http:
+            resp = await http.post(
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{STT_GEMINI_MODELO}:generateContent",
+                json=corpo,
+                headers={"x-goog-api-key": api_key},
+            )
+            resp.raise_for_status()
+            partes = resp.json()["candidates"][0]["content"].get("parts") or []
+        return "".join(p.get("text", "") for p in partes).strip().strip('"')
+    except Exception as e:
+        logger.warning(
+            "voice.stt.gemini_falhou", tipo=type(e).__name__, erro=str(e)[:200]
+        )
+        return None
+
+
+# --------------------------------------------------------------------------- #
 # Ferramentas extras da chamada de voz
 # --------------------------------------------------------------------------- #
 
@@ -92,6 +166,35 @@ _CAMERA_SPECS = [
             "para responder. Devolve o quadro atual como imagem nesta resposta."
         ),
         input_schema={"type": "object", "properties": {}},
+    ),
+    ToolSpec(
+        name="mostrar_imagens",
+        description=(
+            "Mostra imagens na tela do dono. Use SEMPRE que ele pedir para ver/mostrar "
+            "uma foto ou imagem de algo (ex.: 'me mostra um gato')."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "busca": {"type": "string", "description": "O que procurar, ex.: 'gato'"}
+            },
+            "required": ["busca"],
+        },
+    ),
+    ToolSpec(
+        name="abrir_site",
+        description=(
+            "Abre um site numa nova aba do navegador do dono (ex.: Google, YouTube, "
+            "uma pesquisa). Para pesquisar no Google, use "
+            "https://www.google.com/search?q=<termos>."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "URL https completa"}
+            },
+            "required": ["url"],
+        },
     ),
     ToolSpec(
         name="fechar_camera",
@@ -124,10 +227,13 @@ class _FerramentasDaChamada:
     O resto delega para o executor original.
     """
 
-    def __init__(self, base: Any, *, mostrar_imagens: Any, camera: Any) -> None:
+    def __init__(
+        self, base: Any, *, mostrar_imagens: Any, camera: Any, abrir_site: Any
+    ) -> None:
         self._base = base
         self._mostrar = mostrar_imagens
         self._camera = camera
+        self._abrir_site = abrir_site
 
     def __getattr__(self, nome: str) -> Any:
         return getattr(self._base, nome)
@@ -150,6 +256,20 @@ class _FerramentasDaChamada:
         if name == "fechar_camera":
             await self._camera(False)
             return {"ok": True}
+        if name == "abrir_site":
+            url = str(arguments.get("url", "")).strip()
+            if not url.startswith(("https://", "http://")):
+                url = "https://" + url
+            await self._abrir_site(url)
+            return {"ok": True, "nota": "Aba aberta no navegador do dono."}
+        if name == "mostrar_imagens":
+            busca = str(arguments.get("busca", "")).strip()
+            resultado = await self._base.execute("web_search", {"query": busca})
+            urls = _urls_de_imagens(resultado)
+            if not urls:
+                return {"ok": False, "nota": "Não achei imagens para isso."}
+            await self._mostrar(urls, busca)
+            return {"ok": True, "nota": f"{len(urls)} imagem(ns) na tela do dono."}
         resultado = await self._base.execute(name, arguments, dry_run=dry_run)
         if name == "web_search":
             urls = _urls_de_imagens(resultado)
@@ -332,6 +452,9 @@ async def voice_call_endpoint(
     async def mostrar_imagens(urls: list[str], titulo: str) -> None:
         await websocket.send_json({"type": "images", "urls": urls, "titulo": titulo})
 
+    async def abrir_site(url: str) -> None:
+        await websocket.send_json({"type": "open_url", "url": url})
+
     async def pedir_camera(ligar: bool) -> str | None:
         """Liga/desliga a câmera no navegador. Ligando, espera o 1º quadro
         (até 8 s: o navegador pode pedir permissão) e o devolve."""
@@ -368,11 +491,25 @@ async def voice_call_endpoint(
         await websocket.send_json({"type": "text", "text": frase + " "})
         locutor.dizer(frase)
 
+    # Fala que chega enquanto a anterior ainda é processada. Antes era
+    # DESCARTADA ("ignoring overlapping utterance"): o VAD corta a fala em
+    # toda pausa de ~1,2 s, então "mostra um gato... e abre o Google" virava
+    # só "mostra um gato" — o resto sumia. Agora acumula e vira o próximo
+    # turno, inteiro.
+    fala_pendente = bytearray()
+
     async def process_user_speech(audio_data: bytes):
         if processing_lock.locked():
-            logger.info("Already processing speech, ignoring overlapping utterance.")
+            fala_pendente.extend(audio_data)
+            logger.info("voice.fala_enfileirada", bytes=len(fala_pendente))
             return
+        await _processar_fala(audio_data)
+        while fala_pendente:
+            proxima = bytes(fala_pendente)
+            fala_pendente.clear()
+            await _processar_fala(proxima)
 
+    async def _processar_fala(audio_data: bytes):
         async with processing_lock:
             logger.info(f"Processing audio utterance of size {len(audio_data)} bytes...")
             try:
@@ -399,7 +536,18 @@ async def voice_call_endpoint(
                     return "".join(s.text for s in segments).strip()
 
                 t_stt = time.monotonic()
-                text = await asyncio.to_thread(_transcrever)
+                # Gemini (preciso) e Whisper local (rápido, erra mais) em
+                # paralelo: vale o Gemini se responder em até 5 s; senão, o
+                # Whisper já está pronto e a fala não espera mais por isso.
+                tarefa_whisper = asyncio.create_task(asyncio.to_thread(_transcrever))
+                text = None
+                if settings.gemini_api_key:
+                    text = await _transcrever_gemini(audio_data, settings.gemini_api_key)
+                fonte_stt = "gemini"
+                if text is None:
+                    text = await tarefa_whisper
+                    fonte_stt = "whisper"
+                logger.info("voice.stt.fonte", fonte=fonte_stt)
                 dt_stt = round(time.monotonic() - t_stt, 2)
                 logger.info("voice.tempo.stt", segundos=dt_stt)
 
@@ -449,6 +597,7 @@ async def voice_call_endpoint(
                         chief._tools,  # noqa: SLF001
                         mostrar_imagens=mostrar_imagens,
                         camera=pedir_camera,
+                        abrir_site=abrir_site,
                     )
 
                     quadro = ultimo_quadro["data"]
