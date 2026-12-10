@@ -1,0 +1,239 @@
+# =========================================================================== #
+# Stack de PRODUÇÃO do Jarvis — VPS (Hostinger KVM 2, Ubuntu 24.04).
+#
+#   postgres (pgvector) + redis + migrate + api + orchestrator + web-prod
+#   (nginx) + cloudflared
+#
+# Rode da RAIZ do repositório:
+#   docker compose -f infrastructure/docker/docker-compose.prod.yml \
+#     --env-file .env.prod up -d --build
+#
+# Diferenças em relação ao compose de dev (docker-compose.yml), todas de
+# propósito:
+#   - SEM bind mount: o código vem congelado na imagem. Mudou o código, é
+#     `git pull` + `up -d --build`.
+#   - SEM --reload: vale o CMD de produção dos Dockerfiles.
+#   - SEM porta publicada: nada escuta no host, nem em 127.0.0.1. O único
+#     caminho de fora para dentro é o cloudflared, que abre a conexão DE DENTRO
+#     para a borda da Cloudflare. O firewall da VPS fica só com a 22.
+#   - Estado só em volume nomeado: pgdata, redisdata e jarvisdata (= /app/data:
+#     LanceDB, índices em data/vector, memory, knowledge, skills, images...).
+#   - Sem LM Studio/Ollama/host.docker.internal: o provider é o Gemini (rede).
+#   - O `.env.prod` é a única fonte de segredos (versionado só o
+#     `.env.prod.example`). Ele NÃO entra na imagem (.dockerignore: `.env.*`).
+#
+# Roteamento: o túnel (criado NOVO para a VPS — não é o JARVIS_TUNNEL do
+# Windows) tem UMA rota pública: ia.atmosintelli.com.br -> http://web-prod:5173.
+# O nginx do web-prod serve o PWA e faz proxy de /api/ (inclusive o WebSocket
+# /api/chat/ws) e de /health para a api. Passo a passo em plano_vps.md.
+# =========================================================================== #
+
+name: jarvis-prod
+
+# Rotação de log: o driver json-file sem limite enche o disco da VPS devagar e
+# em silêncio. 3 x 10 MB por container é folga de sobra para investigar.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# Mesma imagem para migrate e api (estágio `runtime` do Dockerfile da api).
+x-api-build: &api-build
+  context: ../..
+  dockerfile: apps/api/Dockerfile
+  target: runtime
+
+# Dentro da rede do Compose o host do banco é o nome do serviço.
+x-app-env: &app-env
+  ENVIRONMENT: prod
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?defina POSTGRES_USER no .env.prod}:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env.prod}@postgres:5432/${POSTGRES_DB:?defina POSTGRES_DB no .env.prod}
+  REDIS_URL: redis://redis:6379/0
+  LANCEDB_PATH: /app/data/lancedb
+  # O env_file entrega o .env.prod INTEIRO a cada container; o token do túnel
+  # só interessa ao cloudflared. Zerado aqui (environment vence env_file) para
+  # não ficar legível num `docker inspect` da api.
+  CLOUDFLARE_TUNNEL_TOKEN: ""
+  # Computer use controla o Windows do dono; não existe host para ele na VPS.
+  DESKTOP_CONTROL_ENABLED: "false"
+
+services:
+  postgres:
+    # Mesma imagem do dev: PostgreSQL 16 com pgvector compilado.
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: *logging
+    # appendonly: os Streams (event bus) precisam sobreviver a restart.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  # ------------------------------------------------------------------------- #
+  # data-init — acerta o dono do volume jarvisdata e MORRE.
+  #
+  # As imagens Python rodam como `jarvis` (uid 10001), e a imagem não tem
+  # /app/data. Um volume nomeado novo montado num caminho que não existe na
+  # imagem nasce com dono root, e aí a api não consegue gravar memória, índice
+  # nem imagem. Este one-shot faz o chown antes de api e orchestrator subirem.
+  # Idempotente: rodar de novo a cada `up` não muda nada.
+  # ------------------------------------------------------------------------- #
+  data-init:
+    image: busybox:1.36
+    restart: "no"
+    logging: *logging
+    user: "0:0"
+    command: ["sh", "-c", "mkdir -p /data/lancedb && chown -R 10001:10001 /data"]
+    volumes:
+      - jarvisdata:/data
+
+  # ------------------------------------------------------------------------- #
+  # migrate — `alembic upgrade head` uma vez, antes de api e orchestrator.
+  # Diferente do dev, roda as migrations CONGELADAS na imagem (sem bind mount).
+  # ------------------------------------------------------------------------- #
+  migrate:
+    build: *api-build
+    image: jarvis-prod-api:latest
+    restart: "no"
+    logging: *logging
+    env_file:
+      - path: ../../.env.prod
+        required: true
+    environment: *app-env
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    image: jarvis-prod-api:latest
+    build: *api-build
+    restart: unless-stopped
+    logging: *logging
+    env_file:
+      - path: ../../.env.prod
+        required: true
+    environment:
+      <<: *app-env
+      API_HOST: 0.0.0.0
+    # Sem `command:`: vale o CMD do Dockerfile (uvicorn, 1 worker, sem
+    # --reload, com --proxy-headers). Sem `ports:`: só o web-prod a alcança.
+    volumes:
+      - jarvisdata:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      data-init:
+        condition: service_completed_successfully
+
+  orchestrator:
+    build:
+      context: ../..
+      dockerfile: orchestrator/Dockerfile
+    restart: unless-stopped
+    logging: *logging
+    env_file:
+      - path: ../../.env.prod
+        required: true
+    environment: *app-env
+    volumes:
+      # Mesmo volume da api: o scheduler (backup, knowledge, skills) e a memória
+      # leem e escrevem os mesmos arquivos que a api.
+      - jarvisdata:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      data-init:
+        condition: service_completed_successfully
+
+  # ------------------------------------------------------------------------- #
+  # web-prod — PWA buildado servido por nginx (apps/web/nginx.conf).
+  # O nginx.conf já faz: SPA com fallback, proxy de /api/ com Upgrade/Connection
+  # condicionais (WebSocket /api/chat/ws), proxy_buffering off (streaming),
+  # timeout de 1 h para WebSocket ocioso, repasse de Cf-Access-Jwt-Assertion e
+  # Cookie, e /health apontando para a api. Resolve `api` em runtime pelo DNS
+  # do Docker (127.0.0.11), então recriar a api não deixa o nginx dando 502.
+  # ------------------------------------------------------------------------- #
+  web-prod:
+    build:
+      context: ../..
+      dockerfile: apps/web/Dockerfile
+      target: prod
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5173/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  # ------------------------------------------------------------------------- #
+  # cloudflared — conector do túnel NOVO da VPS, remotely-managed (por token).
+  #
+  # O token vem de CLOUDFLARE_TUNNEL_TOKEN no .env.prod e chega ao processo
+  # como TUNNEL_TOKEN (variável que o `cloudflared tunnel run` lê). Ele não
+  # aparece na linha de comando, então não vaza em `ps` nem em `docker inspect`
+  # do command. Vazio é aceito na leitura do compose para dar para subir
+  # postgres/migrate e restaurar dados ANTES de criar o túnel (plano_vps.md
+  # passo 4); com ele vazio, só este serviço falha, e falha alto no log.
+  #
+  # As rotas ficam no dashboard. A única pública é:
+  #   ia.atmosintelli.com.br  ->  http://web-prod:5173
+  # (nome do serviço do Compose, porque o conector roda DENTRO desta rede).
+  #
+  # NUNCA rode este conector com o token do JARVIS_TUNNEL do Windows: dois
+  # conectores no mesmo túnel viram réplicas e a Cloudflare escolhe entre eles
+  # sem garantia (infrastructure/README.md §8.6).
+  # ------------------------------------------------------------------------- #
+  cloudflared:
+    # Fixe uma versão (ex.: cloudflare/cloudflared:2026.x.y) depois do primeiro
+    # deploy que funcionar; `latest` é só para o bootstrap.
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    logging: *logging
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      web-prod:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  redisdata:
+  jarvisdata:
