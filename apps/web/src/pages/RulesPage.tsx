@@ -3,6 +3,7 @@ import { getApiBase } from '../config'
 import { Check, CloudOff, Lock } from 'lucide-react'
 import { PageHeader } from '../components/ui'
 import { ThemeToggle } from '../components/ThemeToggle'
+import { OwnerPhotosSection } from '../components/OwnerPhotosSection'
 
 const DEFAULT_SYSTEM_PROMPT = `Você é o Jarvis, um sistema operacional cognitivo pessoal. Você ajuda o dono a alcançar objetivos delegando tarefas e usando ferramentas.
 
@@ -207,6 +208,8 @@ export default function RulesPage() {
               ))}
             </div>
           </section>
+
+          <OwnerPhotosSection />
 
           {/* Aparência */}
           <section className="section">

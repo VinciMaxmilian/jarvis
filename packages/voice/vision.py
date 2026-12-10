@@ -58,6 +58,14 @@ SFACE_LIMIAR: Final = 0.363
 
 MAX_OBJETOS: Final = 8
 
+#: Modelo da detecção de objetos. `flash-lite` com raciocínio mínimo responde em
+#: ~1 s; o `gemini-flash-latest` (3.x Flash) "pensa" por até 50 s antes de
+#: devolver as caixas — a cena já mudou e a chamada estourava o timeout.
+OBJETOS_MODELO: Final = "gemini-3.1-flash-lite"
+
+#: Objetos acompanhados entre detecções (template matching por quadro).
+MAX_RASTREADOS: Final = 6
+
 _PROMPT_OBJETOS: Final = """Você é o sistema de visão do assistente Jarvis.
 Liste os objetos mais relevantes visíveis nesta imagem da webcam (no máximo {max}).
 NÃO inclua pessoas nem partes do corpo.
@@ -128,8 +136,9 @@ class Rostos:
 
     def analisar(self, jpeg: bytes) -> list[dict[str, Any]]:
         img = self._decodificar(jpeg)
-        if img is None:
-            return []
+        return [] if img is None else self.analisar_img(img)
+
+    def analisar_img(self, img: Any) -> list[dict[str, Any]]:
         h, w = img.shape[:2]
         dono = self._assinaturas_dono()
         saida = []
@@ -225,6 +234,39 @@ async def salvar_foto_dono(data_url: str) -> bool:
     return True
 
 
+def listar_fotos_dono() -> list[str]:
+    """Nomes das fotos de referência (mais antiga primeiro)."""
+    return [f.name for f in _fotos_dono()]
+
+
+def _foto_segura(nome: str) -> Path | None:
+    """Caminho da foto só se o nome for um arquivo direto de OWNER_DIR."""
+    if "/" in nome or "\\" in nome or not nome.endswith(".jpg"):
+        return None
+    caminho = OWNER_DIR / nome
+    return caminho if caminho.is_file() else None
+
+
+def ler_foto_dono(nome: str) -> bytes | None:
+    caminho = _foto_segura(nome)
+    return caminho.read_bytes() if caminho else None
+
+
+def apagar_foto_dono(nome: str) -> bool:
+    caminho = _foto_segura(nome)
+    if caminho is None:
+        return False
+    caminho.unlink(missing_ok=True)
+    return True
+
+
+def apagar_todas_fotos_dono() -> int:
+    fotos = _fotos_dono()
+    for f in fotos:
+        f.unlink(missing_ok=True)
+    return len(fotos)
+
+
 def total_fotos_dono() -> int:
     return len(_fotos_dono())
 
@@ -271,8 +313,8 @@ async def detectar_objetos(
     quadro_data_url: str,
     *,
     api_key: str,
-    model: str,
-    timeout: float = 20.0,
+    model: str = OBJETOS_MODELO,
+    timeout: float = 15.0,
 ) -> list[dict[str, Any]]:
     """Pergunta ao Gemini quais objetos há no quadro e onde. Levanta em erro HTTP."""
     mime, dados = _split_data_url(quadro_data_url)
@@ -286,7 +328,11 @@ async def detectar_objetos(
                 ],
             }
         ],
-        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "temperature": 0.1,
+            "thinkingConfig": {"thinkingLevel": "minimal"},
+        },
     }
     async with httpx.AsyncClient(timeout=timeout) as http:
         resp = await http.post(
@@ -304,3 +350,114 @@ async def detectar_objetos(
         return []
     itens = dados_json.get("itens") if isinstance(dados_json, dict) else dados_json
     return _normalizar_objetos(itens)
+
+
+# --------------------------------------------------------------------------- #
+# Rastreamento rápido (quadros pequenos, ~5 por segundo)
+# --------------------------------------------------------------------------- #
+
+
+class RastreadorObjetos:
+    """Acompanha as caixas do Gemini entre uma detecção e a próxima.
+
+    O Gemini dá rótulo e posição a cada poucos segundos; entre uma resposta e
+    outra, cada objeto é procurado no quadro novo por *template matching*
+    (`cv2.matchTemplate`) numa janela em volta da última posição. É barato
+    (~1 ms por objeto em 320 px) e basta para a caixa acompanhar uma caneca
+    que se mexe. Só translação: se o objeto gira ou some, a semelhança cai e a
+    caixa é largada depois de alguns quadros.
+    """
+
+    LIMIAR: Final = 0.55
+    FALHAS_MAX: Final = 4
+
+    def __init__(self) -> None:
+        self._alvos: list[dict[str, Any]] = []
+
+    def reiniciar(self, cinza: Any, objetos: list[dict[str, Any]]) -> None:
+        h, w = cinza.shape[:2]
+        alvos = []
+        for obj in objetos[:MAX_RASTREADOS]:
+            ymin, xmin, ymax, xmax = obj["box"]
+            x0, y0 = int(xmin * w), int(ymin * h)
+            x1, y1 = int(xmax * w), int(ymax * h)
+            if x1 - x0 < 8 or y1 - y0 < 8:
+                continue
+            alvos.append(
+                {
+                    "obj": dict(obj),
+                    "tpl": cinza[y0:y1, x0:x1].copy(),
+                    "xy": (x0, y0),
+                    "falhas": 0,
+                }
+            )
+        self._alvos = alvos
+
+    def reiniciar_vazio(self) -> None:
+        self._alvos = []
+
+    def atualizar(self, cinza: Any) -> list[dict[str, Any]]:
+        import cv2
+
+        h, w = cinza.shape[:2]
+        vivos = []
+        for alvo in self._alvos:
+            tpl = alvo["tpl"]
+            th, tw = tpl.shape[:2]
+            x, y = alvo["xy"]
+            # Janela de busca: a caixa mais metade dela para cada lado.
+            mx, my = max(tw // 2, 12), max(th // 2, 12)
+            sx0, sy0 = max(0, x - mx), max(0, y - my)
+            sx1, sy1 = min(w, x + tw + mx), min(h, y + th + my)
+            janela = cinza[sy0:sy1, sx0:sx1]
+            if janela.shape[0] < th or janela.shape[1] < tw:
+                alvo["falhas"] += 1
+            else:
+                res = cv2.matchTemplate(janela, tpl, cv2.TM_CCOEFF_NORMED)
+                _, score, _, (bx, by) = cv2.minMaxLoc(res)
+                if score >= self.LIMIAR:
+                    alvo["xy"] = (sx0 + bx, sy0 + by)
+                    alvo["falhas"] = 0
+                else:
+                    alvo["falhas"] += 1
+            if alvo["falhas"] <= self.FALHAS_MAX:
+                x, y = alvo["xy"]
+                alvo["obj"]["box"] = [y / h, x / w, (y + th) / h, (x + tw) / w]
+                vivos.append(alvo)
+        self._alvos = vivos
+        return [a["obj"] for a in vivos]
+
+
+def _decodificar_cinza(jpeg: bytes) -> tuple[Any, Any] | None:
+    import cv2
+    import numpy as np
+
+    img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return None
+    return img, cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+
+
+async def analisar_rapido(
+    quadro_data_url: str,
+    rastreador: RastreadorObjetos,
+    objetos_novos: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Rostos (com reconhecimento) + objetos rastreados, num quadro pequeno.
+
+    `objetos_novos`, quando vem, é uma detecção fresca do Gemini: reinicia o
+    rastreamento a partir deste quadro.
+    """
+    _mime, dados = _split_data_url(quadro_data_url)
+    det = await rostos()
+
+    def _rodar() -> list[dict[str, Any]]:
+        dec = _decodificar_cinza(base64.b64decode(dados))
+        if dec is None:
+            return []
+        img, cinza = dec
+        if objetos_novos is not None:
+            rastreador.reiniciar(cinza, objetos_novos)
+        return [*det.analisar_img(img), *rastreador.atualizar(cinza)]
+
+    return await asyncio.to_thread(_rodar)

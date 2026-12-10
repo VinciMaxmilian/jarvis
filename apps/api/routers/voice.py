@@ -11,7 +11,15 @@ from uuid import uuid4
 
 import structlog
 import webrtcvad
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from pydantic import BaseModel
 from pydub import AudioSegment
 
 from apps.api.deps import get_voice_ai
@@ -44,7 +52,7 @@ QUADRO_VALIDADE_S = 8.0
 #: Teto do data URL de um quadro (JPEG 640 px em qualidade 0.7 fica em ~60 KB).
 QUADRO_MAX_BYTES = 1_500_000
 #: Intervalo mínimo entre detecções de objetos no Gemini (custo de API).
-VISAO_OBJETOS_S = 6.0
+VISAO_OBJETOS_S = 4.0
 
 
 @lru_cache(maxsize=1)
@@ -68,6 +76,66 @@ def _carregar_whisper() -> WhisperModel | None:
 def pcm16_to_audio_segment(pcm_data: bytes, sample_rate: int = 16000) -> AudioSegment:
     """Converts raw PCM16 bytes into a Pydub AudioSegment."""
     return AudioSegment(data=pcm_data, sample_width=2, frame_rate=sample_rate, channels=1)
+
+
+# --------------------------------------------------------------------------- #
+# Fotos de referência do dono (página Ajustes)
+# --------------------------------------------------------------------------- #
+# HTTP e não WebSocket: o cadastro mora em Ajustes, fora da chamada. O gate do
+# Cloudflare Access (apps/api/cf_access.py) cobre /api/* inteiro.
+
+
+class FotoDono(BaseModel):
+    #: data URL de imagem (o PWA reduz para no máximo 1280 px antes de mandar).
+    data: str
+
+
+@router.get("/owner-photos")
+async def listar_fotos_dono() -> dict[str, object]:
+    from packages.voice import vision
+
+    return {"fotos": vision.listar_fotos_dono()}
+
+
+@router.post("/owner-photos")
+async def enviar_foto_dono(foto: FotoDono) -> dict[str, object]:
+    from packages.voice import vision
+
+    if not foto.data.startswith("data:image/") or len(foto.data) > QUADRO_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="Imagem inválida ou grande demais.")
+    ok = await vision.salvar_foto_dono(foto.data)
+    return {"ok": ok, "fotos": vision.listar_fotos_dono()}
+
+
+@router.get("/owner-photos/{nome}")
+async def ler_foto_dono(nome: str) -> Response:
+    from packages.voice import vision
+
+    dados = vision.ler_foto_dono(nome)
+    if dados is None:
+        raise HTTPException(status_code=404, detail="Foto não encontrada.")
+    return Response(
+        content=dados,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
+
+
+@router.delete("/owner-photos/{nome}")
+async def apagar_foto_dono(nome: str) -> dict[str, object]:
+    from packages.voice import vision
+
+    if not vision.apagar_foto_dono(nome):
+        raise HTTPException(status_code=404, detail="Foto não encontrada.")
+    return {"fotos": vision.listar_fotos_dono()}
+
+
+@router.delete("/owner-photos")
+async def apagar_todas_fotos_dono() -> dict[str, object]:
+    from packages.voice import vision
+
+    vision.apagar_todas_fotos_dono()
+    return {"fotos": []}
 
 
 @router.websocket("/call")
@@ -131,66 +199,50 @@ async def voice_call_endpoint(
     # responderia com confiança sobre ela.
     ultimo_quadro: dict[str, object] = {"data": None, "ts": 0.0}
 
-    # Visão ao vivo (caixas na prévia). Uma análise por vez: se o quadro novo
-    # chega com a anterior ainda rodando, ele é pulado — o próximo vem em 2 s.
-    # Objetos vão ao Gemini só a cada VISAO_OBJETOS_S e recuam em 429; os
-    # rostos são locais e rodam em todo quadro analisado.
+    # Visão ao vivo (caixas na prévia). Dois ritmos:
+    # - `track_frame` (320 px, ~5/s): rostos (detecção + reconhecimento local)
+    #   e os objetos já conhecidos acompanhados por template matching. É o que
+    #   faz a caixa andar junto com a pessoa/objeto.
+    # - `video_frame` (640 px, a cada 2 s): vai junto da fala para o modelo e,
+    #   a cada VISAO_OBJETOS_S, ao Gemini para descobrir QUAIS objetos há.
+    # Quadro rápido que chega com o anterior ainda em análise é pulado.
+    from packages.voice import vision
+
+    rastreador = vision.RastreadorObjetos()
     visao: dict[str, object] = {
         "task": None,
-        "objetos": [],
+        "obj_task": None,
+        "objetos_novos": None,
         "objetos_ts": 0.0,
         "recuo_ate": 0.0,
     }
 
-    async def analisar_quadro(quadro: str) -> None:
-        from packages.voice import vision
-
-        agora = time.monotonic()
-        buscar_objetos = (
-            bool(settings.gemini_api_key)
-            and agora - float(visao["objetos_ts"]) >= VISAO_OBJETOS_S  # type: ignore[arg-type]
-            and agora >= float(visao["recuo_ate"])  # type: ignore[arg-type]
-        )
-        await websocket.send_json({"type": "vision", "fase": "analisando"})
-
-        async def objetos() -> None:
-            try:
-                visao["objetos"] = await vision.detectar_objetos(
-                    quadro, api_key=settings.gemini_api_key, model=settings.gemini_model
-                )
-                visao["objetos_ts"] = time.monotonic()
-            except Exception as e:  # rede/quota: segue só com rostos
-                status = getattr(getattr(e, "response", None), "status_code", None)
-                if status == 429:
-                    visao["recuo_ate"] = time.monotonic() + 60
-                visao["objetos_ts"] = time.monotonic()
-                logger.warning("voice.vision.objetos_falhou", erro=str(e)[:200])
-
-        tarefa_obj = asyncio.create_task(objetos()) if buscar_objetos else None
+    async def detectar_objetos(quadro: str) -> None:
         try:
-            rostos = await vision.analisar_rostos(quadro)
-        except Exception as e:
-            logger.warning("voice.vision.rostos_falhou", erro=str(e)[:200])
-            rostos = []
-        # Rostos saem já, sem esperar o Gemini: a caixa acompanha o dono.
-        await websocket.send_json(
-            {
-                "type": "vision",
-                "fase": "pronto",
-                "itens": [*rostos, *visao["objetos"]],  # type: ignore[misc]
-                "dono_cadastrado": vision.tem_foto_dono(),
-            }
-        )
-        if tarefa_obj:
-            await tarefa_obj
-            await websocket.send_json(
-                {
-                    "type": "vision",
-                    "fase": "pronto",
-                    "itens": [*rostos, *visao["objetos"]],  # type: ignore[misc]
-                    "dono_cadastrado": vision.tem_foto_dono(),
-                }
+            visao["objetos_novos"] = await vision.detectar_objetos(
+                quadro, api_key=settings.gemini_api_key
             )
+        except Exception as e:  # rede/quota: segue com o que já rastreia
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if status == 429:
+                visao["recuo_ate"] = time.monotonic() + 60
+            logger.warning(
+                "voice.vision.objetos_falhou", tipo=type(e).__name__, erro=str(e)[:200]
+            )
+        finally:
+            visao["objetos_ts"] = time.monotonic()
+
+    async def analisar_rapido(quadro: str) -> None:
+        novos = visao["objetos_novos"]
+        visao["objetos_novos"] = None
+        try:
+            itens = await vision.analisar_rapido(
+                quadro, rastreador, novos  # type: ignore[arg-type]
+            )
+        except Exception as e:
+            logger.warning("voice.vision.rapido_falhou", erro=str(e)[:200])
+            return
+        await websocket.send_json({"type": "vision", "itens": itens})
 
     async def _falar_preenchimento(tool_name: str) -> None:
         """Fala "deixa eu procurar" se a ferramenta demorar — responder, agir,
@@ -245,7 +297,10 @@ async def voice_call_endpoint(
                     )
                     return "".join(s.text for s in segments).strip()
 
+                t_stt = time.monotonic()
                 text = await asyncio.to_thread(_transcrever)
+                dt_stt = round(time.monotonic() - t_stt, 2)
+                logger.info("voice.tempo.stt", segundos=dt_stt)
 
                 if not text:
                     logger.info("Whisper returned empty text.")
@@ -300,8 +355,16 @@ async def voice_call_endpoint(
                             "voice.camera.quadro_anexado", idade_s=round(idade, 1)
                         )
 
+                    t_llm = time.monotonic()
+                    primeiro_texto = True
                     async for chunk in chief.respond(text, conv_id, images=imagens):
                         if chunk.type == "text" and chunk.text:
+                            if primeiro_texto:
+                                primeiro_texto = False
+                                logger.info(
+                                    "voice.tempo.llm_primeiro_texto",
+                                    segundos=round(time.monotonic() - t_llm, 2),
+                                )
                             # Chegou texto: a ferramenta (se havia) já respondeu.
                             # Cancelar o preenchimento pendente — falar "deixa eu
                             # procurar" agora seria falar por cima da resposta.
@@ -346,7 +409,10 @@ async def voice_call_endpoint(
 
                 await websocket.send_json({"type": "text", "text": "\n"})
                 await locutor.drenar()
-                logger.info("TTS transmission complete.")
+                logger.info(
+                    "voice.tempo.total",
+                    segundos=round(time.monotonic() - t_stt, 2),
+                )
 
             except Exception as e:
                 logger.error(f"Error processing speech/TTS: {e}", exc_info=True)
@@ -409,38 +475,34 @@ async def voice_call_endpoint(
                 ):
                     ultimo_quadro["data"] = quadro
                     ultimo_quadro["ts"] = time.monotonic()
+                    agora = time.monotonic()
+                    obj_task = visao["obj_task"]
+                    if (
+                        settings.gemini_api_key
+                        and (obj_task is None or obj_task.done())  # type: ignore[attr-defined]
+                        and agora - float(visao["objetos_ts"]) >= VISAO_OBJETOS_S  # type: ignore[arg-type]
+                        and agora >= float(visao["recuo_ate"])  # type: ignore[arg-type]
+                    ):
+                        visao["obj_task"] = asyncio.create_task(detectar_objetos(quadro))
+
+            elif payload.get("type") == "track_frame":
+                # Quadro pequeno e frequente, só para as caixas da prévia.
+                quadro = payload.get("data")
+                if (
+                    isinstance(quadro, str)
+                    and quadro.startswith("data:image/")
+                    and len(quadro) <= QUADRO_MAX_BYTES
+                ):
                     anterior = visao["task"]
                     if anterior is None or anterior.done():  # type: ignore[attr-defined]
-                        visao["task"] = asyncio.create_task(analisar_quadro(quadro))
-
-            elif payload.get("type") == "owner_photo":
-                # Foto de referência do dono ("sou eu"). Mesmo filtro do quadro.
-                from packages.voice import vision
-
-                foto = payload.get("data")
-                ok = False
-                if (
-                    isinstance(foto, str)
-                    and foto.startswith("data:image/")
-                    and len(foto) <= QUADRO_MAX_BYTES
-                ):
-                    try:
-                        ok = await vision.salvar_foto_dono(foto)
-                    except Exception as e:
-                        logger.warning("voice.vision.foto_dono_falhou", erro=str(e)[:200])
-                await websocket.send_json(
-                    {
-                        "type": "owner_photo_result",
-                        "ok": ok,
-                        "total": vision.total_fotos_dono(),
-                    }
-                )
+                        visao["task"] = asyncio.create_task(analisar_rapido(quadro))
 
             elif payload.get("type") == "video_off":
                 # Câmera desligada: esquecer o último quadro na hora, para a
                 # próxima fala não levar uma imagem que o dono já desligou.
                 ultimo_quadro["data"] = None
                 ultimo_quadro["ts"] = 0.0
+                rastreador.reiniciar_vazio()
 
             elif payload.get("type") == "client_content":
                 # Texto durante a chamada de voz é ignorado de propósito: a UI de
@@ -461,6 +523,7 @@ async def voice_call_endpoint(
         # WebSocket fechado. `finally` porque vale para saída limpa e para erro.
         with contextlib.suppress(Exception):
             await locutor.parar()
-        tarefa_visao = visao["task"]
-        if tarefa_visao is not None and not tarefa_visao.done():  # type: ignore[attr-defined]
-            tarefa_visao.cancel()  # type: ignore[attr-defined]
+        for chave in ("task", "obj_task"):
+            tarefa_visao = visao[chave]
+            if tarefa_visao is not None and not tarefa_visao.done():  # type: ignore[attr-defined]
+                tarefa_visao.cancel()  # type: ignore[attr-defined]

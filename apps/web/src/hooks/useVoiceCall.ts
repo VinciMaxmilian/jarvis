@@ -7,6 +7,9 @@ type VoiceState = 'idle' | 'connecting' | 'listening' | 'speaking';
 const FRAME_MS = 2000;
 /** Largura máxima do quadro enviado. */
 const FRAME_WIDTH = 640;
+/** Quadros de rastreamento (caixas): pequenos e frequentes. */
+const TRACK_MS = 200;
+const TRACK_WIDTH = 320;
 
 export type VisionItem = {
   rotulo: string;
@@ -28,17 +31,18 @@ export function useVoiceCall() {
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   // Visão: caixas do último quadro analisado (coords 0..1) e se está analisando.
   const [visionItems, setVisionItems] = useState<VisionItem[]>([]);
-  const [visionAnalyzing, setVisionAnalyzing] = useState(false);
-  const [ownerRegistered, setOwnerRegistered] = useState(false);
-  const [ownerPhotos, setOwnerPhotos] = useState(0);
-  const [ownerRejected, setOwnerRejected] = useState(0);
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
   const frameTimerRef = useRef<number | null>(null);
+  const trackTimerRef = useRef<number | null>(null);
 
   const stopCamera = useCallback(() => {
     if (frameTimerRef.current !== null) {
       window.clearInterval(frameTimerRef.current);
       frameTimerRef.current = null;
+    }
+    if (trackTimerRef.current !== null) {
+      window.clearInterval(trackTimerRef.current);
+      trackTimerRef.current = null;
     }
     setCameraStream(prev => {
       prev?.getTracks().forEach(t => t.stop());
@@ -46,7 +50,6 @@ export function useVoiceCall() {
     });
     cameraVideoRef.current = null;
     setVisionItems([]);
-    setVisionAnalyzing(false);
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       // Avisa o servidor para esquecer o último quadro na hora.
@@ -86,6 +89,23 @@ export function useVoiceCall() {
       enviarQuadro();
       frameTimerRef.current = window.setInterval(enviarQuadro, FRAME_MS);
 
+      // Quadros pequenos e frequentes só para as caixas acompanharem o
+      // movimento: o servidor acha os rostos e segue os objetos neles.
+      const canvasRapido = document.createElement('canvas');
+      const enviarRapido = () => {
+        const v = cameraVideoRef.current;
+        const sock = wsRef.current;
+        if (!v || !sock || sock.readyState !== WebSocket.OPEN || !v.videoWidth) return;
+        // Fila do socket cheia (rede lenta): pula o quadro em vez de acumular.
+        if (sock.bufferedAmount > 64 * 1024) return;
+        const escala = Math.min(1, TRACK_WIDTH / v.videoWidth);
+        canvasRapido.width = Math.round(v.videoWidth * escala);
+        canvasRapido.height = Math.round(v.videoHeight * escala);
+        canvasRapido.getContext('2d')?.drawImage(v, 0, 0, canvasRapido.width, canvasRapido.height);
+        sock.send(JSON.stringify({ type: 'track_frame', data: canvasRapido.toDataURL('image/jpeg', 0.6) }));
+      };
+      trackTimerRef.current = window.setInterval(enviarRapido, TRACK_MS);
+
       // Se o dono revogar a permissão ou desconectar a câmera, desligar limpo.
       stream.getVideoTracks()[0]?.addEventListener('ended', () => stopCamera());
     } catch (e: any) {
@@ -93,44 +113,6 @@ export function useVoiceCall() {
       alert(`Não foi possível ligar a câmera: ${e?.message || e}`);
     }
   }, [stopCamera]);
-
-  /** "Sou eu": manda o quadro atual, em resolução maior, como foto de referência. */
-  const registerOwner = useCallback(() => {
-    const v = cameraVideoRef.current;
-    const ws = wsRef.current;
-    if (!v || !ws || ws.readyState !== WebSocket.OPEN || !v.videoWidth) return;
-    const c = document.createElement('canvas');
-    c.width = v.videoWidth;
-    c.height = v.videoHeight;
-    c.getContext('2d')?.drawImage(v, 0, 0);
-    ws.send(JSON.stringify({ type: 'owner_photo', data: c.toDataURL('image/jpeg', 0.9) }));
-  }, []);
-
-  /**
-   * Envia fotos do dono (arquivos) como referência. Reduz cada uma para no
-   * máximo 1280 px: foto de celular tem 4000 px e passaria do teto do servidor.
-   */
-  const uploadOwnerPhotos = useCallback(async (files: FileList | File[]) => {
-    const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    setOwnerRejected(0);
-    for (const file of Array.from(files)) {
-      if (!file.type.startsWith('image/')) continue;
-      try {
-        const bmp = await createImageBitmap(file);
-        const escala = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
-        const c = document.createElement('canvas');
-        c.width = Math.round(bmp.width * escala);
-        c.height = Math.round(bmp.height * escala);
-        c.getContext('2d')?.drawImage(bmp, 0, 0, c.width, c.height);
-        bmp.close();
-        ws.send(JSON.stringify({ type: 'owner_photo', data: c.toDataURL('image/jpeg', 0.9) }));
-      } catch (e) {
-        console.error('Foto inválida', file.name, e);
-        setOwnerRejected(n => n + 1);
-      }
-    }
-  }, []);
 
   const toggleCamera = useCallback(() => {
     if (cameraStream) stopCamera();
@@ -263,16 +245,7 @@ export function useVoiceCall() {
           audioQueueRef.current.push(payload.data);
           playNextAudio();
         } else if (payload.type === 'vision') {
-          if (payload.fase === 'analisando') setVisionAnalyzing(true);
-          else {
-            setVisionAnalyzing(false);
-            setVisionItems(Array.isArray(payload.itens) ? payload.itens : []);
-            setOwnerRegistered(!!payload.dono_cadastrado);
-          }
-        } else if (payload.type === 'owner_photo_result') {
-          if (typeof payload.total === 'number') setOwnerPhotos(payload.total);
-          setOwnerRegistered(prev => prev || !!payload.ok);
-          if (!payload.ok) setOwnerRejected(n => n + 1);
+          setVisionItems(Array.isArray(payload.itens) ? payload.itens : []);
         } else if (payload.type === 'call_ended_by_agent') {
           endCall();
         }
@@ -325,12 +298,6 @@ export function useVoiceCall() {
     endCall,
     cameraStream,
     toggleCamera,
-    registerOwner,
     visionItems,
-    visionAnalyzing,
-    ownerRegistered,
-    ownerPhotos,
-    ownerRejected,
-    uploadOwnerPhotos,
   };
 }

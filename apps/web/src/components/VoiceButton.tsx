@@ -2,18 +2,16 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useDesktopIntegration } from '../hooks/useDesktopIntegration';
 import { useVoiceCall } from '../hooks/useVoiceCall';
 import { useWakeWord } from '../hooks/useWakeWord';
-import { Ear, EarOff, ImagePlus, Mic, PhoneOff, ScanFace, Video, VideoOff } from 'lucide-react';
+import { Ear, EarOff, Mic, PhoneOff, Video, VideoOff } from 'lucide-react';
 import { VisionOverlay } from './VisionOverlay';
 import { JarvisOrb } from './JarvisOrb';
 
 export const VoiceButton: React.FC = () => {
   const {
     voiceState, startCall, endCall, cameraStream, toggleCamera,
-    registerOwner, visionItems, visionAnalyzing,
-    ownerPhotos, ownerRejected, uploadOwnerPhotos,
+    visionItems,
   } = useVoiceCall();
   const previewRef = useRef<HTMLVideoElement | null>(null);
-  const fileRef = useRef<HTMLInputElement | null>(null);
 
   // Prévia da webcam: o mesmo stream que alimenta a captura, espelhado para
   // o dono se ver como num espelho (a imagem enviada ao Jarvis NÃO é espelhada).
@@ -105,42 +103,7 @@ export const VoiceButton: React.FC = () => {
                   playsInline
                   aria-label="Sua câmera, vista pelo Jarvis"
                 />
-                <VisionOverlay itens={visionItems} analisando={visionAnalyzing} />
-              </div>
-            )}
-            {cameraStream && (
-              <div className="voice-actions">
-                <button
-                  onClick={registerOwner}
-                  className="btn btn-sm"
-                  title="Guarda o quadro atual como foto de referência sua"
-                >
-                  <ScanFace /> Sou eu
-                </button>
-                <button
-                  onClick={() => fileRef.current?.click()}
-                  className="btn btn-sm"
-                  title="Envie fotos suas (várias de uma vez) para o Jarvis te reconhecer"
-                >
-                  <ImagePlus /> Fotos
-                </button>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  hidden
-                  onChange={e => {
-                    if (e.target.files?.length) void uploadOwnerPhotos(e.target.files);
-                    e.target.value = '';
-                  }}
-                />
-              </div>
-            )}
-            {cameraStream && (ownerPhotos > 0 || ownerRejected > 0) && (
-              <div className="voice-owner-status">
-                {ownerPhotos > 0 && ` foto(s) de referência`}
-                {ownerRejected > 0 && ` ·  sem rosto, ignorada(s)`}
+                <VisionOverlay itens={visionItems} />
               </div>
             )}
 

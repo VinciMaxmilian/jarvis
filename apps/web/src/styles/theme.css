@@ -1157,8 +1157,10 @@ button { cursor: pointer; }
   position: absolute;
   border: 1px solid color-mix(in srgb, var(--vb) 55%, transparent);
   box-shadow: 0 0 10px -2px var(--vb), inset 0 0 12px -6px var(--vb);
-  transition: left .45s ease, top .45s ease, width .45s ease, height .45s ease,
+  /* ~ intervalo entre quadros (200 ms): a caixa desliza até a próxima posição */
+  transition: left .22s linear, top .22s linear, width .22s linear, height .22s linear,
               border-color .3s ease, box-shadow .3s ease;
+  will-change: left, top, width, height;
   animation: vb-in .35s ease both;
 }
 .vision-objeto { --vb: #7dd3fc; border-width: 1px; box-shadow: 0 0 6px -2px var(--vb); }
@@ -1168,7 +1170,6 @@ button { cursor: pointer; }
 .vb-tr { right: -2px; top: -2px; border-left: 0; border-bottom: 0; }
 .vb-bl { left: -2px; bottom: -2px; border-right: 0; border-top: 0; }
 .vb-br { right: -2px; bottom: -2px; border-left: 0; border-top: 0; }
-.vision-box.is-scanning { animation: vb-in .35s ease both, vb-pulse 1s ease-in-out infinite; }
 .vision-label {
   position: absolute; left: -1px; top: -18px;
   padding: 1px 6px; font-size: 10px; line-height: 15px; font-weight: 600;
@@ -1176,17 +1177,20 @@ button { cursor: pointer; }
   color: #04121c; background: var(--vb);
 }
 .vision-dono .vision-label { color: #031b0c; }
-.vision-scanline {
-  position: absolute; left: 0; right: 0; height: 2px;
-  background: linear-gradient(90deg, transparent, #38bdf8, transparent);
-  box-shadow: 0 0 10px #38bdf8;
-  animation: vb-scan 1.6s linear infinite;
-}
 @keyframes vb-in { from { opacity: 0; transform: scale(1.08); } to { opacity: 1; transform: none; } }
-@keyframes vb-pulse { 50% { border-color: transparent; } }
-@keyframes vb-scan { from { top: 0; } to { top: 100%; } }
 @media (prefers-reduced-motion: reduce) {
-  .vision-box, .vision-box.is-scanning, .vision-scanline { animation: none; }
-  .vision-box { transition: none; }
+  .vision-box { animation: none; transition: none; }
 }
-.voice-owner-status { width: 100%; font-size: var(--text-xs); color: var(--text-3); text-align: center; }
+
+/* Ajustes → Reconhecimento facial (OwnerPhotosSection.tsx) */
+.owner-photos-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.owner-photo { position: relative; aspect-ratio: 1; border-radius: var(--radius-md); overflow: hidden; background: var(--surface); }
+.owner-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.owner-photo-del {
+  position: absolute; top: 4px; right: 4px; width: 22px; height: 22px;
+  display: grid; place-items: center; border: 0; border-radius: 999px;
+  background: rgba(0,0,0,.6); color: #fff; opacity: 0; transition: opacity var(--dur-1) var(--ease);
+}
+.owner-photo-del svg { width: 13px; height: 13px; }
+.owner-photo:hover .owner-photo-del, .owner-photo-del:focus-visible { opacity: 1; }
+@media (hover: none) { .owner-photo-del { opacity: 1; } }
