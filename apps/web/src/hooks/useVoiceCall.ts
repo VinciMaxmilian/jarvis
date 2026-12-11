@@ -256,7 +256,13 @@ export function useVoiceCall() {
         } else if (payload.type === 'vision') {
           setVisionItems(Array.isArray(payload.itens) ? payload.itens : []);
         } else if (payload.type === 'images' && Array.isArray(payload.urls)) {
-          setShownImages({ urls: payload.urls, titulo: String(payload.titulo || '') });
+          // Lista vazia = o Jarvis fechou as imagens (ferramenta fechar_imagens).
+          if (payload.urls.length === 0) {
+            setShownImages(null);
+            setPendingLink(null);
+          } else {
+            setShownImages({ urls: payload.urls, titulo: String(payload.titulo || '') });
+          }
         } else if (payload.type === 'open_url' && typeof payload.url === 'string'
                    && /^https?:\/\//.test(payload.url)) {
           // Aba nova sem clique do usuário costuma ser barrada como pop-up:

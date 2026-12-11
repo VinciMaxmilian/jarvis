@@ -182,6 +182,14 @@ _CAMERA_SPECS = [
         },
     ),
     ToolSpec(
+        name="fechar_imagens",
+        description=(
+            "Fecha as imagens/links que estão na tela do dono. Use quando ele pedir "
+            "para fechar, tirar ou esconder as fotos/imagens."
+        ),
+        input_schema={"type": "object", "properties": {}},
+    ),
+    ToolSpec(
         name="abrir_site",
         description=(
             "Abre um site numa nova aba do navegador do dono (ex.: Google, YouTube, "
@@ -256,6 +264,9 @@ class _FerramentasDaChamada:
         if name == "fechar_camera":
             await self._camera(False)
             return {"ok": True}
+        if name == "fechar_imagens":
+            await self._mostrar([], "")
+            return {"ok": True, "nota": "Imagens fechadas."}
         if name == "abrir_site":
             url = str(arguments.get("url", "")).strip()
             if not url.startswith(("https://", "http://")):
